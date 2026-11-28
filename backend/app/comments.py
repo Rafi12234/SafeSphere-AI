@@ -35,6 +35,7 @@ def _comment_record(value: object) -> dict | None:
         return None
     author = value.get("from")
     name = author.get("name") if isinstance(author, dict) else None
+    author_provider_id = author.get("id") if isinstance(author, dict) else None
     created = value.get("created_time")
     message = value.get("message")
     return {
@@ -42,6 +43,7 @@ def _comment_record(value: object) -> dict | None:
         "message": message[:20000] if isinstance(message, str) else None,
         "created_time": created if isinstance(created, str) and len(created) <= 64 else None,
         "author_name": name[:200] if isinstance(name, str) else None,
+        "author_provider_id": author_provider_id if isinstance(author_provider_id, str) and 0 < len(author_provider_id) <= 128 else None,
     }
 
 
@@ -127,7 +129,10 @@ def list_real_post_comments(
         "post_id": str(post.id),
         "provider_post_id": post.provider_post_id,
         "is_demo": False,
-        "comments": batch["comments"],
+        "comments": [
+            {k: v for k, v in row.items() if k != "author_provider_id"}
+            for row in batch["comments"]
+        ],
         "next_cursor": batch["next_cursor"],
         "has_more": batch["next_cursor"] is not None,
     }
