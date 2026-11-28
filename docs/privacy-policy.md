@@ -4,7 +4,7 @@ layout: default
 
 # SafeSphere AI — Privacy Policy
 
-**Last updated:** November 18, 2026
+**Last updated:** November 28, 2026
 
 ## 1. About SafeSphere AI
 
@@ -18,7 +18,7 @@ When you register, SafeSphere AI stores your account information, including your
 
 If you connect Facebook, SafeSphere AI receives the Facebook Pages you authorize, their Page identifiers and names, permitted Page access credentials, granted permissions, and published Page post metadata such as post identifiers, captions, timestamps, and available media links.
 
-The current prototype does not intentionally retrieve personal Facebook timelines, private messages, Facebook friends, or real Facebook Page comments.
+When you select authorized Facebook Page posts, SafeSphere AI can read real comments from those posts, including comment text, available display names and provider IDs, comment IDs, and timestamps. The live comment viewer does not persist those retrieved comments. If you enable the separate persistent-ingestion feature, it stores permitted comments and available author details in our database for later safety analysis. Facebook may omit author information, and the app does not reconstruct missing identities.\n\nThe prototype does not intentionally retrieve personal Facebook timelines, private messages, or Facebook friends.
 
 ## 3. How We Use Information
 
@@ -26,7 +26,7 @@ We use account information to authenticate users and provide their workspaces.
 
 We use authorized Facebook Page information to list connected Pages and retrieve their published posts.
 
-The simulated harassment-review feature creates fictional comments, fictional account identities, and scripted severity labels. These are demonstration records, not information collected from real Facebook commenters.
+We use authorized Page-post comments for read-only review and, when persistent ingestion is enabled, for preparing future safety analysis. The current simulated harassment-review feature still creates fictional comments, fictional identities, and scripted severity labels. These demo scans **do not analyze real Facebook comments**. Future AI analysis will require a separate release and privacy review.
 
 ## 4. Facebook Authorization
 
@@ -38,7 +38,7 @@ Users should authorize only Pages they have permission to manage.
 
 ## 5. Storage and Security
 
-Account, workspace, authorized Page, post, and simulated-scan data are stored in the application's database.
+Account, workspace, authorized Page, post, and simulated-scan data are stored in the application's database. If persistent comment ingestion is enabled, the database also stores permitted real Facebook comments, available author identifiers/display names, ingestion checkpoints, and job status. The read-only live viewer itself continues to fetch directly from Meta rather than saving its responses.
 
 We implement access controls and encrypted storage for Facebook Page credentials. No internet-connected application can guarantee absolute security.
 
@@ -54,7 +54,7 @@ The prototype currently uses an email-based account-deletion request process rat
 
 We retain information for as long as it is reasonably necessary to operate the account or fulfill legitimate operational and legal requirements.
 
-Users may request deletion of their SafeSphere AI account, stored Facebook Page connections, cached posts, and associated demonstration data by contacting **shajedulkabir106@gmail.com**.
+Users may request deletion of their SafeSphere AI account, stored Facebook Page connections, cached posts, associated saved real Page comments, ingestion jobs, and demonstration data by contacting **shajedulkabir106@gmail.com**.
 
 Deletion requests are verified before processing. Certain records may need to be retained when legally required or temporarily remain in backups until their normal deletion cycle.
 
