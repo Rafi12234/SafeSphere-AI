@@ -23,6 +23,8 @@ Depending on the account and applicable retention obligations, this may include:
 - SafeSphere AI account and workspace data
 - Stored Facebook Page connections and encrypted credentials
 - Cached Facebook Page posts
+- Real Facebook Page comments and available author details if persistent ingestion has been enabled
+- Associated comment-ingestion jobs and checkpoints
 - Associated simulated scan records and fictional demonstration data
 
 ## Disconnecting Facebook Access
