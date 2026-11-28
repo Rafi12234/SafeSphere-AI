@@ -7,6 +7,7 @@ from sqlalchemy.orm import Session
 from .auth import router as auth_router
 from .facebook import router as facebook_router
 from .posts import router as posts_router
+from .comments import router as comments_router
 from .scans import router as scans_router
 from .config import get_settings
 from .db import get_db
@@ -41,4 +42,5 @@ def db_health(db: Session = Depends(get_db)):
 app.include_router(auth_router)
 app.include_router(facebook_router)
 app.include_router(posts_router)
+app.include_router(comments_router)
 app.include_router(scans_router)
