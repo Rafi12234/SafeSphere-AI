@@ -6,7 +6,7 @@ layout: default
 
 SafeSphere AI is a Bangladesh-first social media safety prototype.
 
-The platform allows authorized Facebook Page managers to connect their Pages, retrieve published Page posts, and explore a clearly labeled simulated harassment-review demonstration.
+The platform allows authorized Facebook Page managers to connect their Pages, retrieve published Page posts, and view real comments. An optional persistent-ingestion feature can store permitted comments for subsequent analysis; the harassment-review demonstration remains explicitly simulated.
 
 **Legal and Support Information**
 
@@ -16,7 +16,7 @@ The platform allows authorized Facebook Page managers to connect their Pages, re
 
 Contact: shajedulkabir106@gmail.com
 
-**Prototype notice:** The harassment-scanning demonstration uses fictional comments and scripted classifications. It does not retrieve real Facebook comments or run live AI analysis.
+**Prototype notice:** The harassment-scanning demonstration uses fictional comments and scripted classifications. Real comments may be viewed and (when enabled) stored independently. The demonstration does not analyze those real comments or run live AI inference.
 
 ---
 
