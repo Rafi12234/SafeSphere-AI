@@ -47,6 +47,10 @@ jobs:
         env:
           PGPASSWORD: ci-only-test-password
         run: psql -h localhost -U safesphere_ci -d safesphere_ai -v ON_ERROR_STOP=1 -f ../database/SafeSphere_AI_Database_Schema_v1.sql
+      - name: Apply manual ingestion migration to disposable CI database
+        run: |
+          python -m alembic stamp 0001_baseline
+          python -m alembic upgrade head
       - name: Compile Python
         run: python -m compileall -q app
       - name: Backend unit and disposable PostgreSQL integration tests
