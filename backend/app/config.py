@@ -22,6 +22,7 @@ class Settings(BaseSettings):
     facebook_graph_version: str = "v27.0"
     facebook_token_encryption_key: str = ""
     facebook_mock: bool = False  # Enables a separately labeled fixture-only connection.
+    comment_ingestion_enabled: bool = False  # Must be explicitly enabled after DB migration/privacy updates.
 
     model_config = SettingsConfigDict(env_file=(".env", _ENV_FILE), extra="ignore")
 

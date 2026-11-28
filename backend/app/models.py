@@ -168,6 +168,7 @@ class SocialComment(Base):
     parent_comment_id: Mapped[UUID | None] = mapped_column(PG_UUID(as_uuid=True))
     provider_comment_id: Mapped[str | None] = mapped_column(Text)
     comment_text: Mapped[str | None] = mapped_column(Text)
+    author_display_name: Mapped[str | None] = mapped_column(Text)  # Meta may omit stable author IDs
     content_type: Mapped[str] = mapped_column(Text, nullable=False, server_default="text")
     language_hint: Mapped[str | None] = mapped_column(Text)
     permalink: Mapped[str | None] = mapped_column(Text)
@@ -177,6 +178,39 @@ class SocialComment(Base):
     is_demo: Mapped[bool] = mapped_column(Boolean, nullable=False, server_default="false")
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, server_default=func.now())
 
+
+
+# Phase 5: durable ingestion queue; manually migrated in 0002_comment_ingestion.
+# Never use create_all() on the existing imported database.
+class CommentIngestionJob(Base):
+    __tablename__ = "comment_ingestion_jobs"
+    __table_args__ = (
+        ForeignKeyConstraint(
+            ["post_id", "workspace_id", "connection_id"],
+            ["social_posts.id", "social_posts.workspace_id", "social_posts.connection_id"],
+            ondelete="CASCADE",
+            name="fk_comment_ingestion_post_scope",
+        ),
+    )
+
+    id: Mapped[UUID] = mapped_column(PG_UUID(as_uuid=True), primary_key=True, server_default=func.gen_random_uuid())
+    workspace_id: Mapped[UUID] = mapped_column(PG_UUID(as_uuid=True), nullable=False)
+    connection_id: Mapped[UUID] = mapped_column(PG_UUID(as_uuid=True), nullable=False)
+    post_id: Mapped[UUID] = mapped_column(PG_UUID(as_uuid=True), nullable=False)
+    created_by: Mapped[UUID | None] = mapped_column(PG_UUID(as_uuid=True), ForeignKey("users.id", ondelete="SET NULL"))
+    status: Mapped[str] = mapped_column(Text, nullable=False, server_default="pending")
+    next_cursor: Mapped[str | None] = mapped_column(Text)
+    pages_fetched: Mapped[int] = mapped_column(BigInteger, nullable=False, server_default="0")
+    comments_fetched: Mapped[int] = mapped_column(BigInteger, nullable=False, server_default="0")
+    attempts: Mapped[int] = mapped_column(BigInteger, nullable=False, server_default="0")
+    retry_count: Mapped[int] = mapped_column(Integer, nullable=False, server_default="0")
+    available_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, server_default=func.now())
+    lease_until: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    lease_owner: Mapped[str | None] = mapped_column(Text)
+    last_error: Mapped[str | None] = mapped_column(Text)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, server_default=func.now())
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, server_default=func.now())
+    finished_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
 
 class Scan(Base):
     __tablename__ = "scans"

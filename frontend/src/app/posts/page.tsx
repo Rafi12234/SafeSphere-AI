@@ -24,6 +24,7 @@ import { usePosts, useSyncPosts, useCreateScan } from "@/lib/api/queries";
 import { toast } from "sonner";
 import { cn } from "@/lib/utils";
 import { SelectedPostComments } from "@/components/posts/SelectedPostComments";
+import { PersistentCommentsPanel } from "@/components/posts/PersistentCommentsPanel";
 
 export default function PostsPage() {
   const router = useRouter();
@@ -267,6 +268,10 @@ export default function PostsPage() {
         {/* Read-only live Facebook comments, separate from fictional scan results. */}
         {page && selectedIds.length > 0 && (
           <SelectedPostComments posts={posts.filter((post) => selectedIds.includes(post.id))} />
+        )}
+
+        {page && selectedIds.length > 0 && (
+          <PersistentCommentsPanel posts={posts.filter((post) => selectedIds.includes(post.id))} />
         )}
 
         {/* Empty state: Page connected but no posts synced */}

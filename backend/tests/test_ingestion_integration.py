@@ -1,0 +1,185 @@
+"""Disposable PostgreSQL integration checks for durable real-comment ingestion.
+
+No external Meta API calls. Only run on CI's PostgreSQL with explicitly enabled
+SAFESPHERE_RUN_DB_TESTS=1. Does not create or alter production data.
+"""
+import os
+from uuid import UUID, uuid4
+
+import pytest
+from cryptography.fernet import Fernet
+from fastapi.testclient import TestClient
+from sqlalchemy import select
+from sqlalchemy.orm import Session
+
+from app import ingestion, ingestion_worker
+from app.config import get_settings
+from app.db import get_engine
+from app.main import app
+from app.models import CommentIngestionJob, SocialAuthor, SocialComment, SocialConnection, SocialPost
+from app.posts_service import decrypt_page_token
+from app.facebook_service import encrypt_page_token
+
+pytestmark = pytest.mark.skipif(
+    os.getenv("SAFESPHERE_RUN_DB_TESTS") != "1",
+    reason="Requires disposable PostgreSQL with applied 0002 migration",
+)
+ORIGIN = "http://localhost:3000"
+
+
+def account() -> tuple[TestClient, UUID]:
+    client = TestClient(app, base_url=ORIGIN)
+    response = client.post("/auth/register", json={
+        "email": "ingestion-" + uuid4().hex + "@example.org",
+        "password": "safe-test-password-123456",
+        "display_name": "Disposable Test Account",
+    }, headers={"Origin": ORIGIN})
+    assert response.status_code == 201, response.text
+    return client, UUID(response.json()["workspace_id"])
+
+
+def fixture_page(workspace_id: UUID, settings) -> tuple[UUID, UUID]:
+    connection_id, post_id = uuid4(), uuid4()
+    with Session(get_engine()) as db:
+        db.add(SocialConnection(
+            id=connection_id,
+            workspace_id=workspace_id,
+            provider="facebook",
+            provider_account_id="111" + uuid4().hex[:15],
+            display_name="CI Authorized Page",
+            status="connected",
+            is_demo=False,
+            encrypted_token=encrypt_page_token("only-for-ci-test", settings),
+            capabilities={"selected": True, "read_only": True},
+            granted_scopes=["pages_show_list", "pages_read_engagement", "pages_read_user_content"],
+        ))
+        db.add(SocialPost(
+            id=post_id,
+            workspace_id=workspace_id,
+            connection_id=connection_id,
+            provider_post_id="123456_789012",
+            caption="Safe CI post",
+            is_demo=False,
+        ))
+        db.commit()
+    return connection_id, post_id
+
+
+def test_queue_resumption_deduplication_and_isolation(monkeypatch):
+    settings = get_settings().model_copy(update={
+        "comment_ingestion_enabled": True,
+        "facebook_token_encryption_key": Fernet.generate_key().decode("ascii"),
+    })
+    monkeypatch.setattr(ingestion, "get_settings", lambda: settings)
+    client, workspace = account()
+    connection_id, post_id = fixture_page(workspace, settings)
+
+    body = {"post_ids": [str(post_id)]}
+    first = client.post("/ingestion/jobs", json=body, headers={"Origin": ORIGIN})
+    assert first.status_code == 202, first.text
+    job_id = first.json()["jobs"][0]["id"]
+    assert first.json()["jobs"][0]["status"] == "pending"
+
+    repeated = client.post("/ingestion/jobs", json=body, headers={"Origin": ORIGIN})
+    assert repeated.status_code == 202
+    assert repeated.json()["jobs"][0]["id"] == job_id
+
+    calls = []
+    def fake_fetch(client_http, settings_used, post_id_graph, token, after):
+        assert post_id_graph == "123456_789012"
+        assert token == "only-for-ci-test"
+        calls.append(after)
+        if after is None:
+            return {"comments": [
+                {"id": "c1", "message": "প্রথম মন্তব্য", "created_time": "2026-11-28T09:00:00+0000",
+                 "author_name": "Bangla user", "author_provider_id": "author-1"},
+                {"id": "c2", "message": "Second comment", "created_time": "2026-11-28T09:01:00+0000",
+                 "author_name": "Anonymous", "author_provider_id": None},
+            ], "next_cursor": "cursor-2"}
+        assert after == "cursor-2"
+        return {"comments": [
+            {"id": "c1", "message": "Updated comment", "created_time": "2026-11-28T09:00:00+0000",
+             "author_name": "Bangla user", "author_provider_id": "author-1"},
+            {"id": "c3", "message": "Last comment", "created_time": "2026-11-28T09:02:00+0000",
+             "author_name": None, "author_provider_id": None},
+        ], "next_cursor": None}
+
+    monkeypatch.setattr(ingestion_worker, "fetch_comment_batch", fake_fetch)
+    assert ingestion_worker.process_one_page(get_engine(), settings) is True
+    one = client.get("/ingestion/jobs/" + job_id)
+    assert one.status_code == 200
+    assert one.json()["status"] == "pending"
+    assert one.json()["pages_fetched"] == 1
+    assert one.json()["comments_fetched"] == 2
+    assert calls == [None]
+
+    # Worker-paced jobs are intentionally delayed for half a second.
+    with Session(get_engine()) as db:
+        row = db.get(CommentIngestionJob, UUID(job_id))
+        row.available_at = row.created_at  # deterministic test without sleeps
+        db.commit()
+    assert ingestion_worker.process_one_page(get_engine(), settings) is True
+    done = client.get("/ingestion/jobs/" + job_id).json()
+    assert done["status"] == "completed"
+    assert done["pages_fetched"] == 2
+    assert done["comments_fetched"] == 4
+    assert calls == [None, "cursor-2"]
+
+    with Session(get_engine()) as db:
+        rows = db.scalars(select(SocialComment).where(
+            SocialComment.workspace_id == workspace,
+            SocialComment.post_id == post_id,
+            SocialComment.is_demo.is_(False),
+        )).all()
+        assert len(rows) == 3  # c1 upserted; not duplicated
+        by_provider = {row.provider_comment_id: row for row in rows}
+        assert by_provider["c1"].comment_text == "Updated comment"
+        assert by_provider["c2"].author_display_name == "Anonymous"
+        assert by_provider["c2"].author_id is None  # No invented author identity
+        assert len(db.scalars(select(SocialAuthor).where(
+            SocialAuthor.connection_id == connection_id,
+            SocialAuthor.is_demo.is_(False),
+        )).all()) == 1
+
+    stored = client.get(f"/ingestion/posts/{post_id}/comments?limit=2")
+    assert stored.status_code == 200, stored.text
+    assert len(stored.json()["comments"]) == 2
+    assert stored.json()["has_more"] is True
+    after_id = stored.json()["next_after_id"]
+    next_page = client.get(f"/ingestion/posts/{post_id}/comments?limit=2&after_id={after_id}")
+    assert next_page.status_code == 200
+    assert len(next_page.json()["comments"]) == 1
+    assert next_page.json()["has_more"] is False
+
+    outsider, _ = account()
+    assert outsider.get("/ingestion/jobs/" + job_id).status_code == 404
+    assert outsider.get(f"/ingestion/posts/{post_id}/comments").status_code == 404
+    assert outsider.post("/ingestion/jobs", json=body, headers={"Origin": ORIGIN}).status_code == 409
+
+    # Bad-origin mutations never enqueue data.
+    assert client.post("/ingestion/jobs", json=body, headers={"Origin": "https://attacker.example"}).status_code == 403
+    client.close()
+    outsider.close()
+
+
+def test_worker_failure_marks_permanent_permission_error(monkeypatch):
+    settings = get_settings().model_copy(update={
+        "comment_ingestion_enabled": True,
+        "facebook_token_encryption_key": Fernet.generate_key().decode("ascii"),
+    })
+    monkeypatch.setattr(ingestion, "get_settings", lambda: settings)
+    client, workspace = account()
+    _, post_id = fixture_page(workspace, settings)
+    new = client.post("/ingestion/jobs", json={"post_ids": [str(post_id)]}, headers={"Origin": ORIGIN})
+    assert new.status_code == 202
+    job_id = new.json()["jobs"][0]["id"]
+
+    from app.facebook_service import MetaAPIError
+    def deny(*args, **kwargs):
+        raise MetaAPIError("Your Facebook account lacks the required Page permissions.", 403)
+    monkeypatch.setattr(ingestion_worker, "fetch_comment_batch", deny)
+    assert ingestion_worker.process_one_page(get_engine(), settings) is True
+    result = client.get("/ingestion/jobs/" + job_id).json()
+    assert result["status"] == "failed"
+    assert "permissions" in result["last_error"]
+    client.close()
