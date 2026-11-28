@@ -142,7 +142,7 @@ function DashboardContent() {
               </div>
               <CardTitle className="text-xl font-bold">Connect your Facebook Page</CardTitle>
               <CardDescription className="text-sm text-muted-foreground leading-relaxed max-w-2xl mt-1.5">
-                Connect a Facebook Page you manage to view real published posts and explore a clearly labeled fictional safety demo. No real Facebook comments are collected or analyzed.
+                Connect a Facebook Page you manage to view real published posts and their live comments. The AI scan is still a clearly labeled fictional demonstration.
               </CardDescription>
             </CardHeader>
             <CardContent className="p-6 pt-0">
@@ -272,7 +272,7 @@ function DashboardContent() {
             </Card>
 
             <div className="rounded-md border border-amber-500/30 bg-amber-500/5 px-4 py-3 text-xs text-foreground" role="note">
-              <strong>Demo Data:</strong> Scan comments, classifications, repeat accounts and metrics below are fictional scripted examples, even when the connected Facebook Page and posts are real. No live AI or Facebook comment retrieval runs.
+              <strong>Demo Data:</strong> Scans, classifications, repeat accounts and metrics below are fictional scripted examples. Live Facebook comments can be viewed separately on the Posts page, but they are not used in demo scans. No live AI runs.
             </div>
 
             {/* Metrics Overview from Latest Scan */}
