@@ -23,6 +23,7 @@ import { Badge } from "@/components/ui/badge";
 import { usePosts, useSyncPosts, useCreateScan } from "@/lib/api/queries";
 import { toast } from "sonner";
 import { cn } from "@/lib/utils";
+import { SelectedPostComments } from "@/components/posts/SelectedPostComments";
 
 export default function PostsPage() {
   const router = useRouter();
@@ -104,7 +105,7 @@ export default function PostsPage() {
               )}
             </div>
             <p className="text-xs text-muted-foreground mt-0.5">
-              View real published Page posts. Selected posts are used in a fictional demo scan; no Facebook comments or live AI are used.
+              View published Page posts and retrieve their real Facebook comments. The separate AI scan remains a fictional demonstration.
             </p>
           </div>
 
@@ -261,6 +262,11 @@ export default function PostsPage() {
               );
             })}
           </div>
+        )}
+
+        {/* Read-only live Facebook comments, separate from fictional scan results. */}
+        {page && selectedIds.length > 0 && (
+          <SelectedPostComments posts={posts.filter((post) => selectedIds.includes(post.id))} />
         )}
 
         {/* Empty state: Page connected but no posts synced */}

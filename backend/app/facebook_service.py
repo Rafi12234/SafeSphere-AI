@@ -108,7 +108,7 @@ def _get_json(client: httpx.Client, url: str, *, params: dict[str, str | int]) -
         # Do NOT forward arbitrary error.message; it may contain sensitive values.
         if code in (190, 102):
             raise MetaAPIError("Facebook authorization expired or was rejected. Reconnect your Page.", 400)
-        if code in (10, 200):
+        if code in (10, 200, 283):
             raise MetaAPIError("Your Facebook account lacks the required Page permissions.", 403)
         raise MetaAPIError("Facebook rejected this API request. Check app access and permissions.", 502)
     return data

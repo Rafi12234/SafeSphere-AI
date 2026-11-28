@@ -2,7 +2,7 @@
 
 **Official repo:** https://github.com/Rafi12234/SafeSphere-AI
 
-SafeSphere AI is a **Next.js 16 / FastAPI / PostgreSQL** hackathon prototype. It connects authorized Facebook Pages, lists their published posts, and demonstrates explicitly fictional harassment-scanning results. The repository includes the original `SafeSphere_AI_Database_Schema_v1.sql` schema for clean database installations.
+SafeSphere AI is a **Next.js 16 / FastAPI / PostgreSQL** hackathon prototype. It connects authorized Facebook Pages, lists their published posts, displays live comments for selected posts through the authorized Page token, and demonstrates explicitly fictional harassment-scanning results. The repository includes the original `SafeSphere_AI_Database_Schema_v1.sql` schema for clean database installations.
 
 ## Implemented
 
@@ -11,10 +11,10 @@ SafeSphere AI is a **Next.js 16 / FastAPI / PostgreSQL** hackathon prototype. It
 - **CI:** `.github/workflows/ci.yml` runs backend unit tests and a PostgreSQL-backed integration test against a disposable PostgreSQL service, plus a Next.js production build.
 - **Phase 2 test fallback:** optional `FACEBOOK_MOCK=true` exposes **Try Demo Connection**. This creates a **fictional** Page record (`is_demo=true`) with **no Facebook token**; the UI clearly labels it **Demo Data**.
 - **Phase 3:** read-only authorized published Facebook Page post retrieval via Graph API, secure backend token decryption, PostgreSQL post caching, cursor-based older-post sync, pagination, and a multi-select posts dashboard. The posts can now be selected for the fictional demo scan in Phase 4.
-- **Phase 4:** selected post IDs persist with each 18-second clock-driven **simulated** scan. Prewritten fictional Bangla/Banglish/English comments, author aliases, severity labels, analytics, repeat-account indicators, demo incidents and history are stored and shown with prominent **Demo Data** warnings. No Facebook comments are read and no AI inference is run.
+- **Read-only comment viewer:** On the Posts page, select real Page posts, then use **View comments** or **Fetch comments for all selected posts** to retrieve actual Facebook comments and replies via the Graph API. Results are fetched page-by-page and shown in the browser; they are not saved to PostgreSQL or fed into the simulated scan. Meta may require `pages_read_user_content` on the Page token, and hidden/restricted/deleted content may not be available. For that scope, update Facebook Login for Business's permission configuration and reconnect the Page. This works only for Pages your app/token is authorized to read, subject to Meta access rules.\n- **Phase 4:** selected post IDs persist with each 18-second clock-driven **simulated** scan. Prewritten fictional Bangla/Banglish/English comments, author aliases, severity labels, analytics, repeat-account indicators, demo incidents and history are stored and shown with prominent **Demo Data** warnings. The simulated scan does not use the live comment viewer, and no AI inference is run.
 - **Future Phase 5:** deployment and end-to-end acceptance testing.
 
-**Not implemented:** Instagram, actual Facebook comment ingestion, live AI models, media analysis, evidence generation, WhatsApp/Telegram, billing, cybercrime complaint submission, Meta App Review, and any moderation/write actions.
+**Not implemented:** Instagram, persistent Facebook comment ingestion, live AI models, media analysis, evidence generation, WhatsApp/Telegram, billing, cybercrime complaint submission, Meta App Review, and any moderation/write actions.
 
 ## Setup instructions
 
@@ -59,7 +59,7 @@ The existing deletion method is an email-based request, not an implemented autom
 | POST | `/facebook/select-page` | Choose a Page for Phase 3 |
 | DELETE | `/facebook/connection?connection_id=UUID` | Clear a Page's locally stored token |
 | POST | `/facebook/demo-connect` | Optional fictional Page (only with `FACEBOOK_MOCK=true`) |
-| GET | `/posts?limit=24&offset=0` | List cached posts for the selected Page/workspace |
+| GET | `/posts/{post_uuid}/comments?after=CURSOR` | Fetch one page (up to 100) of live comments and replies for a selected Page-owned post; repeat with the returned cursor |\n| GET | `/posts?limit=24&offset=0` | List cached posts for the selected Page/workspace |
 | POST | `/posts/sync` with `{"mode":"latest"}` | Read newest Page-owned published posts from Meta and cache them |
 | POST | `/posts/sync` with `{"mode":"older"}` | Fetch an older batch using the server's stored Graph cursor |
 | POST | `/scans` with `{"post_ids":["uuid", "uuid"]}` | Create a fictional timed scan for selected cached posts |
