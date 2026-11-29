@@ -1,5 +1,16 @@
 # 30 — Knowledge Base Changelog and Source Revision Log
 
+## 2026-11-29 — SS-001 Neon baseline stamp & `0002_comment_ingestion` migration verified
+
+- **Task IDs and owners:** `SS-001` (`M1` / owner-confirmed)
+- **PR and commit SHA:** Local workspace on `main` at commit `2f1d77698060a02e6e291b5388c82a86826b3602` (`2f1d776`)
+- **Docs and contracts changed:** [26_STATUS_BOARD.md](26_STATUS_BOARD.md), [30_CHANGELOG.md](30_CHANGELOG.md)
+- **Code and schema changed:** No code changes. On Neon (`neondb`, host `ep-little-brook-bd27159h.c-8.us-east-2.aws.neon.tech`), after confirming a child backup branch, stamped unstamped 22-table database at `0001_baseline` and ran `alembic upgrade head` to `0002_comment_ingestion`.
+- **CI/staging and actual production status:** Verified on target Neon `neondb`: `alembic_version = 0002_comment_ingestion`, 24 tables present (`comment_ingestion_jobs` with 18 columns), `social_comments.author_display_name` present, and indexes `comment_ingestion_jobs_pkey`, `ix_comment_ingestion_claim`, `ix_comment_ingestion_workspace`, `ix_social_comments_real_post_keyset`, `uq_comment_ingestion_active_post` present. Render background worker (`SS-002`) and `COMMENT_INGESTION_ENABLED=true` (`SS-003`) remain **not yet active**.
+- **Security/data/billing effect:** Additive schema only; existing 22 tables and rows preserved; `COMMENT_INGESTION_ENABLED` remains `false`.
+- **Rollout/rollback:** Keep `COMMENT_INGESTION_ENABLED=false` until `SS-002`/`SS-003`; child backup branch exists in Neon for restore if needed.
+- **Known open decisions:** Unchanged (`SS-002` worker deploy, `SS-003` privacy/flag review, `ADR-009`..`ADR-022`).
+
 ## 2026-11-28 — Initial master `doc/` knowledge base
 
 **Basis:** GitHub `main` commit `9e3fed1d36e1dc3409bb26c00d9cdb6dbda30b33` inspected; legacy `docs/` setup/specs, 22-table original SQL, Alembic `0002`, current routers/workers, Next.js pages/queries and GitHub Actions reviewed. The latest documentation PR introduces **planning references only**, not working AI features or live infrastructure changes.

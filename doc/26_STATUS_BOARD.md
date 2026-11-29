@@ -13,7 +13,7 @@
 | Published real Page posts | WORKING LIMITED | `posts.py`, authorized team Page | M2 |
 | Read real comments for selected posts | WORKING LIMITED | PR #5, screenshot showing seven comments on two selected posts | M2/M5 |
 | Durable ingestion queue, worker and DB migration | CODED/TESTED | PR #6, CI on migration/postgres tests | M1/M2 |
-| Live Neon revision `0002` | **PENDING LIVE** | Must inspect Alembic revision, no verified deploy evidence | M1 |
+| Live Neon revision `0002` | **VERIFIED** | 2026-11-29 (commit `2f1d776`): backup child branch created; stamped `0001_baseline` over 22 original tables; `alembic upgrade head` -> `0002_comment_ingestion`; verified `comment_ingestion_jobs`, `author_display_name`, and keyset/queue indexes on `neondb` | M1 |
 | Live Render ingestion worker | **PENDING LIVE** | Must identify running worker and exact deploy SHA | M1 |
 | Actual persisted real-comment trial | **PENDING LIVE** | Requires one verified job completing and stored rows queried | M2 |
 | Simulated scan/finding/incident UI | DEMO ONLY | `scans.py` plus fake fixture; no model calls | M3/M5 |
@@ -24,7 +24,7 @@
 
 | ID | Owner | Depends | Current task status / action |
 |---|---|---|---|
-| SS-001 | M1 | main | **PENDING LIVE:** verify Neon backup, migrate 0002; attach revision evidence |
+| SS-001 | M1 | main | **VERIFIED (2026-11-29):** backup branch created; stamped `0001_baseline`, upgraded to `0002_comment_ingestion`, verified tables/columns/indexes on `neondb` (`2f1d776`) |
 | SS-002 | M1+M2 | 001 | **PENDING LIVE:** create Render worker, check logs/health |
 | SS-003 | M1 | 002 | TODO: privacy review, activate feature flag on API+worker |
 | SS-004 | M2 | 003 | TODO: real Page -> persisted Neon, dedupe/restart smoke |
@@ -87,4 +87,4 @@ Next week highest-priority 3 tasks:
 
 Every merged PR changes task status to `CODED/TESTED` with PR URL. The release owner separately changes to `DEPLOYED` with exact environment/commit and `VERIFIED` with smoke test/metrics. A doc-only roadmap PR updates planning but **not feature completion**. Create actual GitHub issues for `SS-001..` as work begins; those numbers are not GitHub issue numbers.
 
-**Immediate next priority:** `SS-001 -> SS-002 -> SS-003 -> SS-004 -> SS-005`, then `SS-012/SS-013/SS-014` after ingestion hardening gates.
+**Immediate next priority:** `SS-002 -> SS-003 -> SS-004 -> SS-005` (`SS-001` verified), then `SS-012/SS-013/SS-014` after ingestion hardening gates.
