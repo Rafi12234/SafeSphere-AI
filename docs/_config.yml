@@ -4,3 +4,6 @@ title: SafeSphere AI
 description: Privacy, terms of service, and user-data deletion instructions
 theme: jekyll-theme-cayman
 markdown: kramdown
+# Keep the public legal site separate from engineering documentation.
+exclude:
+  - engineering

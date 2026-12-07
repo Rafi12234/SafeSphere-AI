@@ -1,0 +1,42 @@
+# 14 — Security, privacy, setup, deployment and operations
+
+## Trust and security
+
+Workspace + connection + post + nested entity checks on every API/worker/tool; no IDOR, no cross-tenant cache/object key access, no demo/real mixing. Extend RBAC and negative tests; least-privilege DB/service roles, RLS only after validated pooling context. Current auth uses Argon2 and JWT HttpOnly cookie; verify expiry/revocation, production Secure/SameSite, strict origin/CSRF on mutations, OAuth state replay/expiry, account verification and step-up approval. Rate limit auth, webhooks, expensive actions. Never allow untrusted comment/media/policy/message prompt instructions to execute tools. Model structured validation, output escaping, safe links; media sandbox and SSRF controls. Encryption at rest and in transit, token encryption and planned key rotation, secret manager for prod, no secrets in git, logs, screenshots or report. Signed asset URLs/tickets short-lived; redact access logs query strings incl OAuth code and media tickets; no raw Graph paging URLs. Rotate any previously disclosed credentials and update environments; do not paste replacement secrets.
+
+## Data governance
+
+Authorized Page access is not indefinite retention permission. Review Meta Platform Terms, Data Use and deletion, AI-provider data-processing and region/retention arrangements, Bangladesh applicable privacy/legal obligations before persistent/media/AI/public features. Minimize author PII, no identity guessing or unrelated collection. Configurable retention class (transient/monitoring/case/evidence/backup); no arbitrary permanent default until reviewed. Deauthorization/revocation stops new sync and access, cancel jobs, remove encrypted tokens; deletion workflow covers DB versions, attachments/objects, derivatives, indexes/cache, model-provider data if applicable and backup expiry, documented permissible exceptions. Verify deletion requests, no secret proof; current public deletion is email-based/manual, must actually honor it. Update privacy/terms at feature launch after review; existing public pages describe prototype and are not a promise of future behavior.
+
+## Local runbook (Windows CMD)
+
+Repo root from existing clone:
+```cmd
+git status
+git switch main
+git pull origin main
+python -m venv .venv
+.venv\Scripts\activate
+cd backend
+python -m pip install -r requirements.txt
+python -m uvicorn app.main:app --reload --no-access-log
+```
+Use existing venv if present, don't recreate unnecessarily. Second terminal: cd frontend, npm ci, npm run dev. Backend http://127.0.0.1:8000/health/db; frontend http://localhost:3000. Copy env examples and fill securely. Backend required DATABASE_URL (postgresql+psycopg driver, TLS for hosted DB), JWT_SECRET >=32 chars; APP_ORIGIN=http://localhost:3000, COOKIE_SECURE=false locally only, SESSION_HOURS; FACEBOOK_APP_ID, FACEBOOK_APP_SECRET, FACEBOOK_CONFIG_ID, FACEBOOK_REDIRECT_URI=http://localhost:3000/api/facebook/callback, FACEBOOK_GRAPH_VERSION=v27.0 (verify), FACEBOOK_TOKEN_ENCRYPTION_KEY (Fernet key), FACEBOOK_MOCK=false; COMMENT_INGESTION_ENABLED=false until gate. frontend/.env.local BACKEND_INTERNAL_URL=http://127.0.0.1:8000. Use same host origin; exact Meta redirect registration. Generate key via cryptography.fernet.Fernet.generate_key(); don't rotate without reencrypt/reconnect plan.
+
+## Immediate persistent activation
+
+Verified production 0003 already applied via SQL; confirm correct DB independently and privacy/retention gate. Set COMMENT_INGESTION_ENABLED=true for local API and separate worker only after approval, same secure DB/Facebook config. Third terminal cd backend, activate existing venv, run `python -m app.ingestion_worker`. Restart API after env change. Select real post, Save selected comments -> job complete -> View saved comments; repeat and check unique IDs, text/attachments/author scope. Stop flag/worker if errors; never run baseline SQL. Render: separate background worker root backend, build pip install -r requirements.txt, start python -m app.ingestion_worker; same secrets as API and flag; one worker until shared limiter. Vercel rewrites /api to Render, HTTPS correct APP_ORIGIN/redirect and secure cookies. Confirm deploy status separately from Git merge.
+
+## Future env/service boundaries
+
+Proposed STORAGE_DRIVER, OBJECT_STORAGE_ENDPOINT/BUCKET/REGION, credentials via secret manager; QUEUE_DRIVER, CACHE/REDIS config, MODEL_PROVIDER registry/secrets, webhook verification secrets, messaging config. Not currently required or implemented. Docker Compose for local reproducible PG/MinIO/worker; containers for prod, distinct dev/staging/prod resources. No new public endpoints before security review. Use config validation, pool sizes and timeouts.
+
+## CI/release
+
+GitHub CI uses disposable PostgreSQL 16 baseline + Alembic reviewed revisions, Python compile/pytest, Next.js build. Run backend tests with test DB not production; frontend npm ci/npm run build. Add contract/media/integration, synthetic load, AI evaluation gates. Branch/PR, peer review, both CI pass, merge main, verify main SHA; apply additive schema/backup before enabling feature, coordinated worker/API deploy, canary and rollback. Owner prefers direct SQL prod equivalent to reviewed revision; no autogenerate or create_all. No prod changes as side-effect of docs/tests.
+
+## Observability and response
+
+Track API p50/p95/p99, errors, DB query/locks/pool/WAL, queue depth/oldest age/leases/retries, ingestion coverage/calls/quota, media bytes/duration/failures, model latency/units/cost/quality drift, delivery/approval audit, deletion SLA. Correlation ID across outbox/workers, redacted structured logs and OpenTelemetry. Proposed alerts on persistent throttling, growing oldest job age, stale sync, spend over budget, media failure, tenant-denial spikes, data loss, unauthorized delivery. Define measured SLO/RPO/RTO before sales; restore PG and object storage together, validate hash/counts, replay outbox idempotently; token reauthorization as needed. Backup branch not entire DR strategy.
+
+Incident runbook: stop affected flag/worker, isolate access and revoke/rotate credential, preserve necessary redacted logs, inform owner and affected users as legally required, identify scope, contain, restore tested state, verify, document timeline/root cause/actions and tests. For wrong AI accusation suspend report/delivery and correct/notify; for ambiguous delivery reconcile no duplicate sends. For runaway costs pause queues, release/reconcile reservations; migration failure rollback transactional DDL or restore with approval. Public site legal links remain available via GitHub Pages main /docs if configured; internal engineering docs excluded from generated site, not secret because repo access controls separate.
