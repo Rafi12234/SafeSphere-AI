@@ -1,0 +1,59 @@
+# 17 — Team workflow, agent handoff and decision register
+
+## Read before changes
+
+Start [handbook](README.md), [current state](02_CURRENT_STATE.md), [implementation plan](16_IMPLEMENTATION_PLAN.md), relevant subsystem, then inspect actual files, current main, DB revision and CI. Never treat earlier chat or stale docs as source of runtime truth. Identify task ID, dependencies, scope, acceptance, DRI. User wants changes properly merged into main after backend/frontend CI, not indefinite feature branches. Respect peer review and protected branches; if checks pending/blocked, state that honestly and do not claim merge.
+
+| Role | Responsibility |
+|---|---|
+| M1 platform lead | schema, auth/security, infrastructure, budgets, Meta approvals, final integration |
+| M2 connector engineer | Graph gateway, ingestion, webhooks, media, Social MCP, messaging |
+| M3 AI engineer | A1/A2/A3, model registry, evaluation and inference queues |
+| M4 evidence/RAG | policy sources/retrieval, evidence/cases, A4/A5, approval and Policy/Safety MCP |
+| M5 frontend/QA | data-first dashboard, real scans/cases/reports/billing UI, accessibility, E2E |
+
+Role placeholders, not verified named assignments. High-risk migration/security/billing/delivery require owner + domain review. No autonomous production actions from docs or tests.
+
+## Task/PR template
+
+ID, owner, dependency/status, problem and non-goals, inspected source/commit, API/schema/event changes, privacy/security/retention, budget/idempotency/failure, unit/integration/E2E/eval results, runtime evidence, rollout flag/backup/rollback, updated handbook/status/changelog. Use feature branch, narrow commits, PR, resolve conflicts, verify backend and frontend checks, merge to main (no force pushes), verify main SHA, provide pull instructions. If user asks docs only no application logic, DB or Meta changes.
+
+## Decisions (accepted architectural direction unless noted)
+
+| ADR | Decision / consequence |
+|---|---|
+| D01 | Private own-Page prototype first; public unrelated Page access separate external gate |
+| D02 | Database-first persistent async data; live Meta viewer diagnostic only |
+| D03 | PostgreSQL portable, S3-compatible objects, modular monolith + separate worker pools |
+| D04 | Postgres durable queue + transactional outbox; external broker/cache optional by measurement |
+| D05 | Incremental webhooks + reconciliation; provider usage budget mandatory; no completeness guarantee |
+| D06 | A1/A2 independent versioned results, tiered routing/online and historical batches, A3 incremental; exact model selection via eval |
+| D07 | Scope identity to authorized Page/workspace; no missing-ID reconstruction |
+| D08 | A4 source-grounded evidence/PDF and A5 draft/review; manual export default, no unapproved delivery |
+| D09 | Actual eligible provider cost +30% markup; model prices versioned, budget before call |
+| D10 | Owner applies reviewed production SQL directly; keep equivalent versioned migration for clean CI, no auto schema |
+| D11 | 500K–1M per post target; synthetic benchmarks, not claims |
+| D12 | Single handbook docs/engineering, preserve public legal URLs; old engineering docs recoverable from Git history |
+
+## Open decisions and risks
+
+| Risk / unresolved | Owner | Resolution / release gate |
+|---|---|---|
+| Meta limited ordinary commenter identity/public profile URL | M2/M1 | Test allowed fields and scope, manual verification fallback, public approval SS-040 |
+| Deep pagination/rate limits/webhook payload/version | M2 | Verify current docs + controlled test; partial coverage, shared budgets |
+| Provider media reuse and allowed retention/data transfer | M1/M4 | Review terms/consent/AI processing arrangements before persistence/media/AI; choose retention periods and deletion SLA |
+| S3 provider/region/cost | M1 | Evaluate MinIO/local or managed S3 compatibility, data region, egress, retention; benchmark |
+| Model IDs, actual prices/quotas, Banglish accuracy | M3/M1 | Verify provider registry and eval, no guessed prices |
+| Bangladesh current law/intake/legal delivery | M4 | Primary official source register and review; manual export if unknown |
+| WhatsApp approval, templates and windows | M2 | Official current docs and provider testing; defer if external |
+| Million-comment throughput/cost and SLO | M1/M2/M3 | Synthetic workload and measured capacity; tune and document |
+| Billing eligibility, FX/tax/payment, pricing sustainability | M1 | business/legal review and reconciled ledger |
+| Credentials previously disclosed | M1 | rotate/reconnect safely, don't reproduce secrets; verify logs |
+| Public legal pages prototype-only | M1/M4 | review/update before real persistence/media/AI public launch; preserve links |
+| Multi-tenant RBAC, data deletion and recovery | M1 | negative tests, step-up, DSAR, restore drills before public launch |
+
+## Change log
+
+- 2026-11-28: original Phase 1–4 baseline auth/Meta/post/live comments and fictional scans, durable ingestion code.
+- 2026-12-07: PR #8 documentation, #9 multimodal attachments and 0003, #10 video controls and refresh, #11 authorized streaming merged. Neon production updated via reviewed direct SQL with backup and verified counts. User confirmed local multimodal including video. Persistent real ingestion not live verified.
+- 2026-12-07: architecture rebaseline at inspected commit `64338e179262e084ed57488dfeea9027a48dc3ba`: database-first, incremental sync, object storage, asynchronous AI model routing, costs and scale gates. Replaced obsolete engineering docs; public legal pages preserved. No application/schema implementation in documentation change.

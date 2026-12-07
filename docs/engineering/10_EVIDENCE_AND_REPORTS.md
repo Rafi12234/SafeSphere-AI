@@ -1,0 +1,19 @@
+# 10 — A4 evidence, reports and approval
+
+Current tables evidence_cases/evidence_items/report_versions exist, UI mock; no real evidence/PDF/approval delivery. Build on reviewed findings and authorized stored media. Separate original platform capture, reviewer upload, derived render, AI summary; never present derived/AI content as original.
+
+## Evidence capture
+
+For each selected occurrence, preserve comment/post IDs, scoped author ID and available display name, original text, post/parent context, original comment permalink, provider timestamp UTC and display Bangladesh time, captured_at, source/attachment state, permitted retrieved bytes and SHA-256, metadata provenance. Raw sanitized provider response only if needed and allowed; remove credentials/signed token parameters from logs and exports. Record media rendition vs original, extraction coverage; screenshots reviewer-supplied or generated from actual captured content and labeled. Reviewer can add manually verified profile URL, source, timestamp; no invented URLs from PSID. Hash demonstrates integrity since capture, not authenticity or legal admissibility. Keep immutable necessary snapshot manifest, audit custody and access; lawful/provider-compliant retention/deletion.
+
+## Report pipeline
+
+A4 takes case ID + exact evidence versions + reviewed findings + approved policy retrieval. Draft structured factual sections: reporter details only as necessary, scope, incident chronology, original evidence links/IDs, capture and limitations, distinct AI assessment, reviewer conclusions, verified legal/policy citations, requested action, attachments manifest. No unsupported accusation, fabricated quote, law/recipient or outcome. Create deterministic HTML/PDF with Bengali-capable embedded fonts, page numbering, links, version metadata; validate rendering and missing glyphs; include evidence files only as appropriate. Store private object key + SHA-256 of final bytes and canonical attachment manifest. Version immutable; new feedback produces new version and invalidates prior approval. Do not overwrite approved PDF.
+
+## States and gate
+
+Case: open/under_review/ready/closed/reopened. Report: draft/pending_review/approved/superseded; separate delivery states queued/sending/sent/failed/unknown/acknowledged. Strong web authentication and owner/delegated permission required; approval binds actor/workspace, report version ID and SHA-256, exact recipient/official channel, attachment manifest hash, time, expiry, consent and revocation. Preview exact content and recipient before explicit action. Changing any byte, recipient, attachment or material metadata requires new approval. Validate at enqueue AND dispatch, immutable approved package, outbox idempotency, concurrency guard, no agent send tool. If provider outcome ambiguous, reconcile before retry to avoid duplicate complaints; revoke before dispatch where possible, cannot undo sent message. Never mark sent as officially accepted/investigated.
+
+## Submission
+
+Verify correct official channel, fields and supported automated integration through authorized official documentation and legal review. Manual download and user submission is default and sufficient for hackathon. No generic email or government portal automation unless supported, explicitly approved and tested. Demo/test comments must never be submitted as genuine evidence. All external messages and attachments gated; no automatic reporting, posting, deletion or banning. Record sanitized receipt, failure, recipient and audit. Acceptance: real authorized case, exact hashes, PDF opens/Bangla renders, source citations accurate, revision invalidates old approval, forged/expired/cross-tenant/replayed approval rejected, manual export works, delivery disabled by default.

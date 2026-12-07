@@ -1,0 +1,44 @@
+# 06 — Media ingestion, private object storage and lifecycle
+
+## Current versus target
+
+Current parser stores attachment metadata and preview/source/target URLs in social_comments.attachment_metadata; the image/GIF previews work; video streams via same-origin FastAPI endpoint using encrypted 30-minute scoped ticket, bounded 100 MiB and ranges. Signed CDN URLs can expire and each stream can hit Meta. No binary evidence storage, extraction, automatic author avatar capture or permanent media download currently exists.
+
+Target: PostgreSQL stores text/metadata/reference only; private S3-compatible object storage holds permitted image/GIF/video/audio/derived files and reports. Use local MinIO for development or configured provider; production service chosen by cost/region/compliance. No public bucket, no database BLOB/base64, no presigned URL as permanent reference. Adapter methods put_stream, head, get_range, sign_read, delete; provider endpoint/config independent of application.
+
+## Media job contract
+
+1. Ingestion records occurrence and enqueues media-download job transactionally. Identify provider type/target, attachment slot, comment version; record exact provider permalink and capture timestamp. Text-only skips media.
+2. Check authorized retention/permission and scoped existing asset; reuse only when reliable identity/fingerprint proves same permitted content. If no cached source, fetch fresh provider metadata via gateway only when necessary. Do not attempt bypass of restricted sources.
+3. Validate HTTPS approved hosts, port, DNS/private-address protections and each redirect or disallow; no browser-provided arbitrary URL, cookies, token forwarding, proxy abuse. Restrict GIPHY/Tenor direct links decoded from Meta wrappers; no arbitrary external URLs. Timeout/connect/total duration, bounded streaming bytes, MIME sniff/magic, max dimensions/pixels/frames, decompression bombs, malware scan. Sandbox untrusted decode with CPU/memory/disk limits and no network. Do not execute uploaded files.
+4. Stream to temporary file/object; compute SHA-256 on retrieved bytes; verify content and size. Put encrypted private object, commit asset and occurrence reference atomically with downstream event; DB/object store not one transaction: idempotent deterministic key, cleanup orphan temporary objects, retry safely after crash. Never label CDN rendition as original upload unless provenance proves it.
+5. Extract thumbnail, OCR, frames/audio as separate versioned derivatives; capture coverage and extraction version; enqueue A2 only after required available data. Failed or unavailable status explicit; avoid repeated expensive download. Metadata and object TTL governed by policy.
+
+## Object layout (example)
+
+```text
+workspaces/<workspace_uuid>/media/<asset_uuid>/source.mp4
+workspaces/<workspace_uuid>/media/<asset_uuid>/derived/<version>/poster.webp
+workspaces/<workspace_uuid>/media/<asset_uuid>/derived/<version>/frames/...
+workspaces/<workspace_uuid>/cases/<case_uuid>/reports/<report_version>/report.pdf
+```
+Use opaque IDs, not names or provider personal IDs; DB contains keys, sha256, MIME, bytes, source/capture status, width/height/duration, retention deadline, provenance, processor version. Dedup by SHA-256 within workspace/authorization scope and reference counts; preserve occurrence-specific timestamps and context. Reference count deletion must be transactionally safe; no global cross-tenant dedup or identity correlation. Source URLs treated as short-lived sensitive data, never log.
+
+## Media type routing
+
+| Type | Stored asset | Derived data |
+|---|---|---|
+| Text | original text in PG | normalized text, language |
+| Image/sticker | available JPEG/PNG/WebP | thumbnail, Bengali/English OCR, vision |
+| GIF | actual full animation if accessible | ordered timed frames, OCR, visual sequence |
+| Video | available MP4/WebM etc | probe metadata, sampled frames, audio, timestamped transcript, OCR |
+| Mixed | all accessible modalities | fuse A1/A2 results with context |
+| Unavailable | metadata and reason only | partial/unknown, no fake analysis |
+
+Default analysis sampling in [AI execution](07_AI_EXECUTION.md). Playback read: check workspace and asset authorization; issue short signed object read or private authorized range proxy. Do not fetch provider repeatedly for saved media. Lazy thumbnails, load video on intent, range seek. Streaming fallback for permitted live data until object storage verified. Signed URLs should expire promptly; account revocation limits future access, existing link exposure bounded by TTL.
+
+## Retention and capacity
+
+Do not assume permitted API read authorizes indefinite retention or external AI transfer. Separate transient download, routine monitoring, necessary case evidence and derived results; retention/deletion policy with owner/legal/provider review before activation. Delete orphan files, objects, derivatives, search/cache and related model data where required; backup expiry and exceptions documented. Legal hold only if lawful and provider-compliant. No raw video sent to every model; minimize and control retention of frames/transcripts.
+
+Illustrative 1M comments: 2 KiB each structured ~2.05 GB decimal before indexes; 8% images at 0.5 MB = 40 GB; 3% GIF at 2 MB = 60 GB; 1% video at 5 MB = 50 GB; ~150 GB binary before dedup/derivatives/replication/egress. Measure actual media distribution, compression, retention and costs. Proposed initial cap 100 MiB/video aligned with current player, plus bounded duration/frames; decide policy by plan. Larger allowed assets can be processed separately with explicit quotas.

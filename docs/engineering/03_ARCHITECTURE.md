@@ -1,0 +1,82 @@
+# 03 — Target architecture and component boundaries
+
+**Decision:** modular monolith with separately deployable workers, PostgreSQL source of truth, private S3-compatible object storage, durable queue/outbox, shared rate governance. Keep existing Next.js/FastAPI. No synchronous full-post ingest or full-post model prompt.
+
+```mermaid
+flowchart TD
+    Meta[Authorized Meta Pages] --> Gateway[Social provider gateway and rate limiter]
+    Meta --> Inbox[Verified webhook inbox]
+    Inbox --> Scheduler[Scheduler and reconciliation]
+    API[FastAPI application API] --> Scheduler
+    Scheduler --> Jobs[Durable ingestion queue]
+    Jobs --> Ingest[Ingestion workers]
+    Ingest <--> Gateway
+    Ingest --> DB[(PostgreSQL: comments, state, outbox)]
+    DB --> Dispatch[Outbox dispatcher]
+    Dispatch --> Text[A1 text workers]
+    Dispatch --> Media[Media download and processing workers]
+    Media --> Store[(Private object storage)]
+    Media --> Visual[A2 visual workers]
+    Text --> Findings[(Versioned findings)]
+    Visual --> Findings
+    Findings --> Incident[A3 incremental incident processing]
+    Incident --> Cases[Review and evidence cases]
+    Policy[Verified Bangladesh Policy RAG] --> Report[A4 report drafting]
+    Cases --> Report
+    Report --> Store
+    API <--> DB
+    API <--> Findings
+    API --> Store
+    UI[Next.js dashboard] <--> API
+    Copilot[A5 copilot via scoped MCP] <--> API
+    Copilot <--> Chat[Telegram and WhatsApp]
+    Report --> Approval[Human exact-version approval]
+    Approval --> Delivery[Manual export or supported delivery]
+```
+
+Logical boxes may share the same physical PostgreSQL or worker binary; diagrams are target design, not deployed services.
+
+## Critical data flows and invariants
+
+- **Read path:** browser -> authenticated API -> indexed DB page/aggregate -> optional authorized object URL. No Meta requests during normal revisits. Never buffer all comments or videos in web process. Live viewer becomes bounded diagnostic route, not main UX.
+- **Write path:** request monitor/sync/analysis returns 202 + job ID. Validate tenant, selected connection/post and budget; idempotent enqueue. Ingestion worker makes one cursor request, normalizes, bulk upserts, writes checkpoints and outbox in same transaction. Do not send model requests in that transaction.
+- **Change path:** webhook receiver verifies raw signature, persists inbox event, ACKs quickly; workers hydrate only missing fields and reconcile out-of-order events. Retry bounded; ambiguous deletion is not proof.
+- **Processing path:** independent media/A1/A2 queues; context-aware fusion creates versioned finding; A3 incremental aggregation; A4 only on selected case; A5 bounded retrieval. Ingest continues while analysis runs. Online/urgent tasks do not wait behind historical backfill.
+- **Delivery path:** report draft, review, immutable approved package, explicit authenticated approval, authorized delivery or manual export. No agent or generic MCP tool can authorize external sending.
+
+## Interfaces (proposed, not yet implemented)
+
+| Interface | Contract / adapter |
+|---|---|
+| SocialProvider | fetch_posts, fetch_comment_page, hydrate_comment, verify_event; FacebookAdapter; typed sanitized errors and usage headers |
+| CommentRepository / UnitOfWork | scoped upsert and read, checkpoint + outbox atomic commit; SQLAlchemy/PostgreSQL |
+| JobQueue | enqueue, claim, ack, retry, lease/heartbeat, dedup key, dead letter; Postgres adapter first; at-least-once |
+| ObjectStorage | put stream with checksum, head, range get, delete, short signed read; S3 compatible adapter; no filesystem assumption |
+| ModelProvider | capabilities, classify structured, embed, transcribe, submit/poll batch; version registry and metered result |
+| MessagingAdapter | verify event, normalize inbound, send approved template/notice, reconcile receipt |
+| PolicyRetriever | approved version/date/language search and citation lookup |
+
+Use Python modules/domain services, typed schemas, explicit dependency injection; no separate service per interface initially. HTTP boundaries only where meaningful (MCP, public API, managed providers). Workers use service-specific credentials, common repository contracts and scoped job data, not browser cookies.
+
+## Durable work design
+
+Job payload carries IDs, versions, priority, trace ID; not tokens, raw media or arbitrary URLs. State pending/running/retry/completed/failed/cancelled; terminal failure replay explicitly audited. Lease ownership fencing; atomic completion before acknowledging; recovery of expired leases; bounded backoff/jitter. Queue at-least-once, effects idempotent. Separate pools for Meta, media download, CPU extraction, A1, A2, incident, report, messaging/maintenance. Prioritize fresh/urgent over backfill and tenant fair-share.
+
+Outbox: insert event and source changes together; dispatcher claims rows, delivers, marks processed after acknowledgment. Duplicates expected; unique per-task effect keys. If same DB queue, enqueue downstream work transactionally. When migrating to external broker keep outbox and consumer idempotency. Never rely on a bare in-memory task or HTTP background callback for durable work.
+
+## Deployment evolution
+
+| Layer | Prototype | Production options |
+|---|---|---|
+| Frontend | Next.js on local/Vercel | CDN + stateless replicas |
+| API | FastAPI / Render | containers on managed compute |
+| PostgreSQL | Neon | Neon or RDS/Aurora PG/Cloud SQL |
+| Object storage | local MinIO or S3-compatible | private S3/R2 or compatible |
+| Queue | PostgreSQL SKIP LOCKED | Postgres or managed queue (e.g. SQS) |
+| Coordination | Postgres transactional budget first | Redis-compatible distributed limiter/cache |
+| Search | indexed PostgreSQL, FTS | add dedicated search only when measured |
+| RAG | pgvector + FTS when supported | same or vector adapter |
+| Media | FFmpeg/Pillow sandbox | isolated CPU/GPU pools |
+| Observability | structured redacted logs | OpenTelemetry + metrics/traces/alerts |
+
+Changing DATABASE_URL alone does not move historical data. Use tested schema/data migration, encrypted secrets, restore checks, pool limits, cutover, rollback. Keep portable PG SQL and capabilities checks; object storage portability includes copying objects/checksums and endpoint credentials. No provider-specific database logic in agent orchestration. Benchmark before partitions/shards/replicas/Kafka/Kubernetes.
