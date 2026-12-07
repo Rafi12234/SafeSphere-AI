@@ -21,22 +21,42 @@ type CommentContentProps = {
 
 function AttachmentPreview({ attachment }: { attachment: CommentAttachmentData }) {
   const [failed, setFailed] = useState(false);
-  const [videoFailed, setVideoFailed] = useState(false);
+  const [videoError, setVideoError] = useState<number | null>(null);
   const [gifFailed, setGifFailed] = useState(false);
   const { media_type: type, source_url: source, preview_url: preview } = attachment;
   const imageUrl = type === "gif" ? (!gifFailed && source) || preview : preview || (type === "image" ? source : null);
-  const playable = type === "video" && source && !videoFailed;
+  const playable = type === "video" && source && videoError === null;
+  const videoStatus = type !== "video" ? "" : !source ? " · source unavailable" :
+    videoError !== null ? " · embedded playback failed" : "";
+  const videoErrorMessage = videoError === 2 ? "Network error while loading video." :
+    videoError === 3 ? "The browser could not decode the video." :
+    videoError === 4 ? "The browser could not load a supported video source." :
+    "The video could not be played in this view.";
   const label = type === "gif" ? "GIF" : type === "image" ? "Image" : type === "video" ? "Video" : "Media attachment";
   return (
     <div className="mt-2 space-y-2">
-      <p className="text-xs font-medium">{label}{type === "video" && !playable ? " · playback unavailable" : type === "gif" && (!source || gifFailed) ? " · preview only" : ""}</p>
+      <p className="text-xs font-medium">{label}{videoStatus}{type === "gif" && (!source || gifFailed) ? " · preview only" : ""}</p>
       {playable ? (
-        <video src={source} poster={preview || undefined} controls preload="none" className="max-h-80 max-w-full rounded-md border" onError={() => setVideoFailed(true)} />
+        <video src={source} poster={preview || undefined} controls playsInline preload="none" className="max-h-80 max-w-full rounded-md border" onError={(event) => setVideoError(event.currentTarget.error?.code ?? 0)} />
       ) : imageUrl && !failed ? (
         // eslint-disable-next-line @next/next/no-img-element -- signed provider URLs expire and must not be optimized/cached by Next
         <img src={imageUrl} alt={label + " from Facebook comment"} loading="lazy" referrerPolicy="no-referrer" className="max-h-80 max-w-full rounded-md border object-contain" onError={() => { if (type === "gif" && source && source !== preview && !gifFailed && preview) setGifFailed(true); else setFailed(true); }} />
       ) : (
         <p className="text-xs text-muted-foreground">Media preview unavailable or expired. Refresh comments or open the original comment.</p>
+      )}
+      {type === "video" && source && (
+        <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
+          <a href={source} target="_blank" rel="noopener noreferrer" className="text-xs underline underline-offset-2">Play video in new tab</a>
+          {videoError !== null && (
+            <button type="button" className="text-xs underline underline-offset-2" onClick={() => setVideoError(null)}>Retry embedded playback</button>
+          )}
+        </div>
+      )}
+      {type === "video" && videoError !== null && (
+        <p role="status" className="text-xs text-muted-foreground">{videoErrorMessage} (Media error {videoError}). Refresh live comments for a new source URL.</p>
+      )}
+      {type === "video" && !source && (
+        <p className="text-xs text-muted-foreground">Meta did not provide a usable direct video URL. Only the preview and original attachment can be shown.</p>
       )}
       {attachment.target_url && (
         <a href={attachment.target_url} target="_blank" rel="noopener noreferrer" className="text-xs underline underline-offset-2">Open attachment</a>

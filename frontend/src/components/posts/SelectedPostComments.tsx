@@ -48,14 +48,15 @@ export function SelectedPostComments({ posts }: { posts: PostViewModel[] }) {
     setResults(stateRef.current);
   }
 
-  async function load(post: PostViewModel, allPages: boolean) {
+  async function load(post: PostViewModel, allPages: boolean, refresh = false) {
     if (post.isDemo || busy.current.has(post.id)) return;
     const previous = stateRef.current[post.id] || INITIAL;
-    if (previous.complete) return;
+    if (previous.complete && !refresh) return;
     busy.current.add(post.id);
     update(post.id, { loading: true, error: null, reachedBatchLimit: false });
 
-    let cursor = previous.started ? previous.nextCursor : null;
+    let cursor = refresh ? null : previous.started ? previous.nextCursor : null;
+    let replaceOnFirstPage = refresh;
     const seen = new Set<string>();
     const maxPages = allPages ? 100 : 1; // Bounded per click; resume using the returned cursor.
     let pagesRead = 0;
@@ -66,7 +67,8 @@ export function SelectedPostComments({ posts }: { posts: PostViewModel[] }) {
           `/posts/${encodeURIComponent(post.id)}/comments${suffix}`
         );
         const current = stateRef.current[post.id] || INITIAL;
-        const existing = new Set(current.comments.map((comment) => comment.id));
+        const retained = replaceOnFirstPage ? [] : current.comments;
+        const existing = new Set(retained.map((comment) => comment.id));
         const fresh = result.comments.filter((comment) => {
           if (existing.has(comment.id)) return false;
           existing.add(comment.id);
@@ -76,11 +78,12 @@ export function SelectedPostComments({ posts }: { posts: PostViewModel[] }) {
           ? result.next_cursor : null;
         pagesRead++;
         update(post.id, {
-          comments: [...current.comments, ...fresh],
+          comments: [...retained, ...fresh],
           started: true,
           nextCursor: next,
           complete: !next,
         });
+        replaceOnFirstPage = false;
         if (!next || seen.has(next)) break;
         seen.add(next);
         cursor = next;
@@ -153,6 +156,11 @@ export function SelectedPostComments({ posts }: { posts: PostViewModel[] }) {
                   </p>
                 </div>
                 <div className="flex flex-wrap gap-2">
+                  {!post.isDemo && entry.started && (
+                    <Button size="sm" variant="outline" disabled={entry.loading || bulkLoading} onClick={() => load(post, true, true)}>
+                      <RefreshCw className="size-3 mr-1" /> Refresh comments
+                    </Button>
+                  )}
                   {!post.isDemo && !entry.complete && (
                     <Button
                       size="sm"

@@ -126,3 +126,24 @@ def test_untrusted_attachment_urls_are_not_exposed(url):
     assert row["attachment"]["preview_url"] is None
     assert row["attachment"]["source_url"] is None
     assert row["permalink"] is None
+
+
+def test_inline_video_preserves_signed_cdn_source():
+    # Synthetic URL matching the observed provider response shape, not a real token.
+    source = (
+        "https://scontent.example.fbcdn.net/o1/v/t2/f2/m366/example.mp4"
+        "?efg=YWJj%3D&vs=abc&oh=example&oe=123&bitrate=957711&tag=dash_h264-basic-gen2_720p"
+    )
+    row = comments._comment_record({
+        "id": "105", "message": "",
+        "attachment": {
+            "type": "video_inline",
+            "media": {"image": {"src": "https://scontent.example.fbcdn.net/thumb.jpg",
+                                "width": 720, "height": 405}, "source": source},
+            "target": {"id": "123", "url": "https://www.facebook.com/videos/123"},
+        },
+    })
+    assert row["content_type"] == "video"
+    assert row["attachment"]["source_url"] == source
+    assert row["attachment"]["target_id"] == "123"
+    assert row["attachment"]["width"] == 720
