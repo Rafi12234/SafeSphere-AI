@@ -100,8 +100,11 @@ def test_queue_resumption_deduplication_and_isolation(monkeypatch):
         return {"comments": [
             {"id": "c1", "message": "Updated comment", "created_time": "2026-11-28T09:00:00+0000",
              "author_name": "Bangla user", "author_provider_id": "author-1"},
-            {"id": "c3", "message": "Last comment", "created_time": "2026-11-28T09:02:00+0000",
-             "author_name": None, "author_provider_id": None},
+            {"id": "c3", "message": "", "created_time": "2026-11-28T09:02:00+0000",
+             "author_name": None, "author_provider_id": None, "content_type": "image",
+             "attachment": {"media_type": "image", "provider_type": "photo",
+                            "preview_url": "https://scontent.fbcdn.net/test.jpg"},
+             "permalink": "https://www.facebook.com/posts/9?comment_id=3"},
         ], "next_cursor": None}
 
     monkeypatch.setattr(ingestion_worker, "fetch_comment_batch", fake_fetch)
@@ -136,6 +139,9 @@ def test_queue_resumption_deduplication_and_isolation(monkeypatch):
         assert by_provider["c1"].comment_text == "Updated comment"
         assert by_provider["c2"].author_display_name == "Anonymous"
         assert by_provider["c2"].author_id is None  # No invented author identity
+        assert by_provider["c3"].content_type == "image"
+        assert by_provider["c3"].attachment_metadata["provider_type"] == "photo"
+        assert by_provider["c3"].permalink.endswith("comment_id=3")
         assert len(db.scalars(select(SocialAuthor).where(
             SocialAuthor.connection_id == connection_id,
             SocialAuthor.is_demo.is_(False),
@@ -150,6 +156,10 @@ def test_queue_resumption_deduplication_and_isolation(monkeypatch):
     assert next_page.status_code == 200
     assert len(next_page.json()["comments"]) == 1
     assert next_page.json()["has_more"] is False
+    all_comments = stored.json()["comments"] + next_page.json()["comments"]
+    media = next(item for item in all_comments if item["provider_comment_id"] == "c3")
+    assert media["attachment"]["media_type"] == "image"
+    assert media["permalink"].endswith("comment_id=3")
 
     outsider, _ = account()
     assert outsider.get("/ingestion/jobs/" + job_id).status_code == 404

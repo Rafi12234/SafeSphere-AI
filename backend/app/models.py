@@ -169,6 +169,7 @@ class SocialComment(Base):
     provider_comment_id: Mapped[str | None] = mapped_column(Text)
     comment_text: Mapped[str | None] = mapped_column(Text)
     author_display_name: Mapped[str | None] = mapped_column(Text)  # Meta may omit stable author IDs
+    attachment_metadata: Mapped[dict[str, Any] | None] = mapped_column(JSONB(none_as_null=True), nullable=True)
     content_type: Mapped[str] = mapped_column(Text, nullable=False, server_default="text")
     language_hint: Mapped[str | None] = mapped_column(Text)
     permalink: Mapped[str | None] = mapped_column(Text)
