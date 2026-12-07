@@ -6,10 +6,13 @@ import { Card, CardContent } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { apiClient } from "@/lib/api/client";
 import type { PostViewModel } from "@/lib/api/adapters";
+import { CommentContent, type CommentAttachmentData } from "./CommentContent";
 
 type FacebookComment = {
   id: string;
   message: string | null;
+  attachment?: CommentAttachmentData | null;
+  permalink?: string | null;
   created_time: string | null;
   author_name: string | null;
 };
@@ -206,9 +209,7 @@ export function SelectedPostComments({ posts }: { posts: PostViewModel[] }) {
                           </time>
                         )}
                       </div>
-                      <p className="text-sm mt-1 whitespace-pre-wrap break-words">
-                        {comment.message || "[Comment contains no accessible text]"}
-                      </p>
+                      <CommentContent message={comment.message} attachment={comment.attachment} permalink={comment.permalink} />
                     </li>
                   ))}
                 </ol>

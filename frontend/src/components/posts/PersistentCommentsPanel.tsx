@@ -5,6 +5,7 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Database, Loader2, RefreshCw } from "lucide-react";
 import { apiClient } from "@/lib/api/client";
 import type { PostViewModel } from "@/lib/api/adapters";
+import { CommentContent, type CommentAttachmentData } from "./CommentContent";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent } from "@/components/ui/card";
 
@@ -20,6 +21,8 @@ type IngestionJob = {
 type StoredComment = {
   id: string;
   message: string | null;
+  attachment?: CommentAttachmentData | null;
+  permalink?: string | null;
   author_name: string | null;
   created_time: string | null;
 };
@@ -203,7 +206,7 @@ export function PersistentCommentsPanel({ posts }: { posts: PostViewModel[] }) {
                             {new Date(comment.created_time).toLocaleString()}
                           </span>
                         )}
-                        <p className="whitespace-pre-wrap break-words mt-1">{comment.message || "[No text]"}</p>
+                        <CommentContent message={comment.message} attachment={comment.attachment} permalink={comment.permalink} />
                       </li>
                     ))}
                   </ol>

@@ -32,6 +32,8 @@ def test_comment_page_uses_stream_filter_and_only_server_token(monkeypatch):
     assert sent[0][1] == "server-page-token"
     assert sent[0][2]["filter"] == "stream"
     assert sent[0][2]["limit"] == 100
+    assert "attachment" in sent[0][2]["fields"].split(",")
+    assert "permalink_url" in sent[0][2]["fields"].split(",")
     second = comments.fetch_comment_batch(None, None, "123456_789123", "server-page-token", "cursor-2")
     assert second["next_cursor"] is None
     assert second["comments"][0]["id"] == "113"
@@ -78,3 +80,49 @@ def test_meta_permission_error_is_propagated_safely(monkeypatch):
     with pytest.raises(MetaAPIError) as exc:
         comments.fetch_comment_batch(None, None, "123456", "token")
     assert exc.value.status == 403
+
+
+def test_photo_and_gif_attachment_normalization():
+    photo = comments._comment_record({
+        "id": "101", "message": "",
+        "attachment": {"type": "photo", "media": {"image": {
+            "src": "https://scontent.example.fbcdn.net/photo.jpg", "width": 960, "height": 720}},
+            "target": {"id": "99", "url": "https://www.facebook.com/photo.php?fbid=99"}},
+        "permalink_url": "https://www.facebook.com/posts/9?comment_id=101",
+    })
+    assert photo["content_type"] == "image"
+    assert photo["attachment"]["width"] == 960
+    assert photo["attachment"]["source_url"].endswith("photo.jpg")
+    assert photo["permalink"].endswith("101")
+    gif = comments._comment_record({
+        "id": "102", "message": "caption",
+        "attachment": {"type": "animated_image_share", "media": {"image": {
+            "src": "https://external.example.fbcdn.net/preview.jpg"}},
+            "target": {"url": "https://l.facebook.com/l.php?u=https%3A%2F%2Fmedia1.giphy.com%2Fmedia%2Fexample%2Fgiphy.gif"}},
+    })
+    assert gif["content_type"] == "mixed"
+    assert gif["attachment"]["media_type"] == "gif"
+    assert gif["attachment"]["source_url"] == "https://media1.giphy.com/media/example/giphy.gif"
+
+
+def test_video_preview_does_not_become_playable_source():
+    row = comments._comment_record({"id": "103", "attachment": {
+        "type": "video", "media": {"image": {"src": "https://scontent.fbcdn.net/thumb.jpg"}},
+        "url": "https://www.facebook.com/watch/?v=103"}})
+    assert row["content_type"] == "video"
+    assert row["attachment"]["source_url"] is None
+    assert row["attachment"]["preview_url"].endswith("thumb.jpg")
+
+
+@pytest.mark.parametrize("url", [
+    "javascript:alert(1)", "https://fbcdn.net.evil.example/image.jpg",
+    "https://user:password@fbcdn.net/image.jpg",
+    "https://fbcdn.net/image.jpg?access_token=secret",
+    "http://fbcdn.net/image.jpg",
+])
+def test_untrusted_attachment_urls_are_not_exposed(url):
+    row = comments._comment_record({"id": "104", "attachment": {
+        "type": "photo", "media": {"image": {"src": url}}}, "permalink_url": url})
+    assert row["attachment"]["preview_url"] is None
+    assert row["attachment"]["source_url"] is None
+    assert row["permalink"] is None

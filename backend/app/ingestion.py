@@ -168,6 +168,9 @@ def list_stored_comments(
         "comments": [{
             "id": str(comment.id),
             "message": comment.comment_text,
+            "content_type": comment.content_type,
+            "attachment": comment.attachment_metadata,
+            "permalink": comment.permalink,
             "author_name": comment.author_display_name,
             "created_time": comment.published_at.isoformat() if comment.published_at else None,
             "provider_comment_id": comment.provider_comment_id,

@@ -5,6 +5,7 @@ Never sends Meta tokens or Meta pagination URLs to the browser. Nothing is store
 and this endpoint does not invoke the fictional scan pipeline.
 """
 from typing import Annotated
+from urllib.parse import parse_qs, urlsplit
 from uuid import UUID
 
 import httpx
@@ -23,8 +24,88 @@ from .posts_service import decrypt_page_token
 router = APIRouter(prefix="/posts", tags=["facebook-comments"])
 SessionDep = Annotated[Session, Depends(get_db)]
 
-COMMENT_FIELDS = "id,message,created_time,from"
+COMMENT_FIELDS = "id,message,created_time,from,attachment,permalink_url"
 COMMENTS_PER_PAGE = 100
+
+
+def _safe_url(value: object, domains: tuple[str, ...]) -> str | None:
+    """Only expose HTTPS provider URLs, never credentials or Graph tokens."""
+    if not isinstance(value, str) or not value or len(value) > 8192 or any(ord(ch) <= 32 or ord(ch) == 127 for ch in value) or "\\" in value:
+        return None
+    try:
+        parsed = urlsplit(value)
+        host = parsed.hostname or ""
+        if (parsed.scheme != "https" or parsed.username or parsed.password
+                or parsed.port not in (None, 443)
+                or not any(host == d or host.endswith("." + d) for d in domains)
+                or any(k.lower() in ("access_token", "appsecret_proof") for k in parse_qs(parsed.query))):
+            return None
+    except ValueError:
+        return None
+    return value
+
+
+_META_CDN = ("fbcdn.net", "fbsbx.com")
+_FACEBOOK = ("facebook.com",)
+_GIF_CDN = ("giphy.com", "tenor.com")
+
+
+def _gif_source(value: object) -> str | None:
+    direct = _safe_url(value, _GIF_CDN)
+    if direct:
+        return direct
+    wrapped = _safe_url(value, _FACEBOOK)
+    if wrapped:
+        parsed = urlsplit(wrapped)
+        if parsed.hostname == "l.facebook.com" and parsed.path == "/l.php":
+            return _safe_url(parse_qs(parsed.query).get("u", [None])[0], _GIF_CDN)
+    return None
+
+
+def _attachment_record(value: object) -> dict | None:
+    if not isinstance(value, dict) or not value:
+        return None
+    kind = value.get("type")
+    kind = kind[:100].lower() if isinstance(kind, str) else "unknown"
+    media = value.get("media")
+    media = media if isinstance(media, dict) else {}
+    image = media.get("image")
+    image = image if isinstance(image, dict) else {}
+    target = value.get("target")
+    target = target if isinstance(target, dict) else {}
+    if "animated_image" in kind or kind == "gif":
+        media_type = "gif"
+    elif "video" in kind:
+        media_type = "video"
+    elif kind in ("photo", "image", "sticker"):
+        media_type = "image"
+    else:
+        media_type = "unknown"
+    preview = _safe_url(image.get("src"), _META_CDN + _GIF_CDN)
+    link = _safe_url(value.get("url"), _FACEBOOK + _META_CDN + _GIF_CDN)
+    target_link = _safe_url(target.get("url"), _FACEBOOK + _META_CDN + _GIF_CDN)
+    source = None
+    if media_type == "image":
+        source = preview
+    elif media_type == "gif":
+        source = _gif_source(target.get("url")) or _gif_source(value.get("url"))
+    elif media_type == "video":
+        # A thumbnail or Facebook watch page is not a playable video.
+        source = _safe_url(media.get("source"), _META_CDN)
+    def dimension(key: str) -> int | None:
+        n = image.get(key)
+        return n if type(n) is int and 0 < n <= 100000 else None
+    target_id = target.get("id")
+    return {
+        "provider_type": kind,
+        "media_type": media_type,
+        "preview_url": preview,
+        "source_url": source,
+        "target_url": target_link or link,
+        "target_id": target_id if isinstance(target_id, str) and 0 < len(target_id) <= 128 else None,
+        "width": dimension("width"),
+        "height": dimension("height"),
+    }
 
 
 def _comment_record(value: object) -> dict | None:
@@ -38,8 +119,14 @@ def _comment_record(value: object) -> dict | None:
     author_provider_id = author.get("id") if isinstance(author, dict) else None
     created = value.get("created_time")
     message = value.get("message")
+    attachment = _attachment_record(value.get("attachment"))
+    has_text = isinstance(message, str) and bool(message.strip())
+    content_type = ("mixed" if has_text else attachment["media_type"]) if attachment else ("text" if has_text else "unknown")
     return {
         "id": ident,
+        "content_type": content_type,
+        "attachment": attachment,
+        "permalink": _safe_url(value.get("permalink_url"), _FACEBOOK),
         "message": message[:20000] if isinstance(message, str) else None,
         "created_time": created if isinstance(created, str) and len(created) <= 64 else None,
         "author_name": name[:200] if isinstance(name, str) else None,
