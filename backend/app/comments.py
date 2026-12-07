@@ -20,6 +20,7 @@ from .facebook_service import MetaAPIError, graph_get, require_facebook_setup
 from .models import SocialPost
 from .posts import _selected_connection
 from .posts_service import decrypt_page_token
+from .video_stream import make_ticket, read_ticket, stream_video
 
 router = APIRouter(prefix="/posts", tags=["facebook-comments"])
 SessionDep = Annotated[Session, Depends(get_db)]
@@ -48,6 +49,24 @@ def _safe_url(value: object, domains: tuple[str, ...]) -> str | None:
 _META_CDN = ("fbcdn.net", "fbsbx.com")
 _FACEBOOK = ("facebook.com",)
 _GIF_CDN = ("giphy.com", "tenor.com")
+
+
+def _video_source(value: object) -> str | None:
+    url = _safe_url(value, _META_CDN)
+    if url and urlsplit(url).path.lower().endswith((".mp4", ".webm", ".mov")):
+        return url
+    return None
+
+
+def attachment_for_view(attachment, settings, workspace_id, connection_id, post_id):
+    """Generate a view-only ticket; never persist it in ingestion metadata."""
+    if not isinstance(attachment, dict):
+        return attachment
+    source = _video_source(attachment.get("source_url"))
+    if attachment.get("media_type") == "video" and source:
+        ticket = make_ticket(settings, workspace_id, connection_id, post_id, source)
+        return {**attachment, "playback_url": f"/api/posts/{post_id}/video-stream?ticket={ticket}"}
+    return attachment
 
 
 def _gif_source(value: object) -> str | None:
@@ -217,9 +236,35 @@ def list_real_post_comments(
         "provider_post_id": post.provider_post_id,
         "is_demo": False,
         "comments": [
-            {k: v for k, v in row.items() if k != "author_provider_id"}
+            {**{k: v for k, v in row.items() if k != "author_provider_id"},
+             "attachment": attachment_for_view(row.get("attachment"), settings, workspace_id, connection.id, post.id)}
             for row in batch["comments"]
         ],
         "next_cursor": batch["next_cursor"],
         "has_more": batch["next_cursor"] is not None,
     }
+
+
+@router.get("/{post_id}/video-stream")
+def stream_comment_video(
+    post_id: UUID, request: Request, db: SessionDep,
+    ticket: str = Query(min_length=1, max_length=16000),
+):
+    _, workspace_id = _workspace_context(request, db)
+    connection = _selected_connection(db, workspace_id)
+    if connection is None or connection.status != "connected" or connection.is_demo or not connection.encrypted_token:
+        raise HTTPException(403, "An authorized Facebook Page is required")
+    post = db.scalar(select(SocialPost).where(
+        SocialPost.id == post_id,
+        SocialPost.workspace_id == workspace_id,
+        SocialPost.connection_id == connection.id,
+        SocialPost.is_demo.is_(False),
+    ))
+    if post is None:
+        raise HTTPException(404, "Selected post not found")
+    source = _video_source(read_ticket(get_settings(), ticket, workspace_id, connection.id, post_id))
+    if not source:
+        raise HTTPException(403, "Unsupported video source")
+    # Release the database connection before a potentially slow media transfer.
+    db.close()
+    return stream_video(source, request.headers.get("range"))

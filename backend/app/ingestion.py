@@ -13,6 +13,7 @@ from sqlalchemy import and_, select
 from sqlalchemy.orm import Session
 
 from .config import get_settings
+from .comments import attachment_for_view
 from .db import get_db
 from .facebook import _require_origin, _workspace_context
 from .models import AuditLog, CommentIngestionJob, SocialComment, SocialPost, Workspace
@@ -169,7 +170,7 @@ def list_stored_comments(
             "id": str(comment.id),
             "message": comment.comment_text,
             "content_type": comment.content_type,
-            "attachment": comment.attachment_metadata,
+            "attachment": attachment_for_view(comment.attachment_metadata, get_settings(), workspace_id, comment.connection_id, comment.post_id),
             "permalink": comment.permalink,
             "author_name": comment.author_display_name,
             "created_time": comment.published_at.isoformat() if comment.published_at else None,
