@@ -7,6 +7,7 @@ export type CommentAttachmentData = {
   media_type: string;
   preview_url: string | null;
   source_url: string | null;
+  playback_url?: string | null;
   target_url: string | null;
   target_id: string | null;
   width: number | null;
@@ -25,8 +26,9 @@ function AttachmentPreview({ attachment }: { attachment: CommentAttachmentData }
   const [gifFailed, setGifFailed] = useState(false);
   const { media_type: type, source_url: source, preview_url: preview } = attachment;
   const imageUrl = type === "gif" ? (!gifFailed && source) || preview : preview || (type === "image" ? source : null);
-  const playable = type === "video" && source && videoError === null;
-  const videoStatus = type !== "video" ? "" : !source ? " · source unavailable" :
+  const playback = attachment.playback_url || source;
+  const playable = type === "video" && playback && videoError === null;
+  const videoStatus = type !== "video" ? "" : !playback ? " · source unavailable" :
     videoError !== null ? " · embedded playback failed" : "";
   const videoErrorMessage = videoError === 2 ? "Network error while loading video." :
     videoError === 3 ? "The browser could not decode the video." :
@@ -37,7 +39,7 @@ function AttachmentPreview({ attachment }: { attachment: CommentAttachmentData }
     <div className="mt-2 space-y-2">
       <p className="text-xs font-medium">{label}{videoStatus}{type === "gif" && (!source || gifFailed) ? " · preview only" : ""}</p>
       {playable ? (
-        <video src={source} poster={preview || undefined} controls playsInline preload="none" className="max-h-80 max-w-full rounded-md border" onError={(event) => setVideoError(event.currentTarget.error?.code ?? 0)} />
+        <video src={playback || undefined} poster={preview || undefined} controls playsInline preload="none" className="max-h-80 max-w-full rounded-md border" onError={(event) => setVideoError(event.currentTarget.error?.code ?? 0)} />
       ) : imageUrl && !failed ? (
         // eslint-disable-next-line @next/next/no-img-element -- signed provider URLs expire and must not be optimized/cached by Next
         <img src={imageUrl} alt={label + " from Facebook comment"} loading="lazy" referrerPolicy="no-referrer" className="max-h-80 max-w-full rounded-md border object-contain" onError={() => { if (type === "gif" && source && source !== preview && !gifFailed && preview) setGifFailed(true); else setFailed(true); }} />
@@ -70,7 +72,7 @@ export function CommentContent({ message, attachment, permalink }: CommentConten
     <>
       {message?.trim() ? <p className="text-sm mt-1 whitespace-pre-wrap break-words">{message}</p> :
         !attachment && <p className="text-sm mt-1 text-muted-foreground">[No accessible text or attachment]</p>}
-      {attachment && <AttachmentPreview key={(attachment.source_url || "") + (attachment.preview_url || "")} attachment={attachment} />}
+      {attachment && <AttachmentPreview key={(attachment.playback_url || attachment.source_url || "") + (attachment.preview_url || "")} attachment={attachment} />}
       {permalink && <a href={permalink} target="_blank" rel="noopener noreferrer" className="block mt-2 text-xs underline underline-offset-2">View original Facebook comment</a>}
     </>
   );
