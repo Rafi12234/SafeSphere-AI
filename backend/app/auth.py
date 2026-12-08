@@ -1,4 +1,6 @@
 from typing import Annotated
+from datetime import datetime, timedelta, timezone
+from uuid import uuid4
 from uuid import UUID
 
 from fastapi import APIRouter, Depends, HTTPException, Request, Response
@@ -8,19 +10,22 @@ from sqlalchemy.orm import Session
 
 from .config import get_settings
 from .db import get_db
-from .models import User, Workspace, WorkspaceMembership
+from .models import AuthSession, User, Workspace, WorkspaceMembership
 from .schemas import LoginInput, MeResponse, RegisterInput
-from .security import create_session_token, hash_password, user_id_from_request, verify_password
+from .security import create_session_token, hash_password, session_identity, verify_password
 
 router = APIRouter(prefix="/auth", tags=["auth"])
 SessionDep = Annotated[Session, Depends(get_db)]
 
 
-def set_cookie(response: Response, user_id: UUID) -> None:
+def set_cookie(response: Response, user_id: UUID, db: Session) -> None:
     s = get_settings()
+    session_id = uuid4()
+    db.add(AuthSession(id=session_id, user_id=user_id, expires_at=datetime.now(timezone.utc) + timedelta(hours=s.session_hours)))
+    db.commit()
     response.set_cookie(
         key=s.cookie_name,
-        value=create_session_token(user_id),
+        value=create_session_token(user_id, session_id),
         httponly=True,
         secure=s.cookie_secure,
         samesite="lax",
@@ -30,7 +35,11 @@ def set_cookie(response: Response, user_id: UUID) -> None:
 
 
 def current_user(db: Session, request: Request) -> User:
-    user = db.get(User, user_id_from_request(request))
+    user_id, session_id = session_identity(request)
+    session = db.get(AuthSession, session_id)
+    if session is None or session.user_id != user_id or session.revoked_at is not None or session.expires_at <= datetime.now(timezone.utc):
+        raise HTTPException(401, "Session expired or revoked")
+    user = db.get(User, user_id)
     if user is None or not user.is_active:
         raise HTTPException(status_code=401, detail="User unavailable")
     return user
@@ -78,7 +87,7 @@ def register(payload: RegisterInput, response: Response, db: SessionDep):
     except IntegrityError:
         db.rollback()
         raise HTTPException(status_code=409, detail="Account creation conflict") from None
-    set_cookie(response, user.id)
+    set_cookie(response, user.id, db)
     return current_user_response(db, user)
 
 
@@ -88,13 +97,21 @@ def login(payload: LoginInput, response: Response, db: SessionDep):
     if user is None or not verify_password(payload.password, user.password_hash) or not user.is_active:
         raise HTTPException(status_code=401, detail="Invalid credentials")
     me = current_user_response(db, user)
-    set_cookie(response, user.id)
+    set_cookie(response, user.id, db)
     return me
 
 
 @router.post("/logout")
-def logout(response: Response):
+def logout(request: Request, response: Response, db: SessionDep):
     s = get_settings()
+    try:
+        user_id, session_id = session_identity(request)
+        row = db.get(AuthSession, session_id)
+        if row is not None and row.user_id == user_id and row.revoked_at is None:
+            row.revoked_at = datetime.now(timezone.utc)
+            db.commit()
+    except HTTPException:
+        pass
     response.delete_cookie(s.cookie_name, path="/", samesite="lax", secure=s.cookie_secure, httponly=True)
     return {"ok": True}
 

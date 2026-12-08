@@ -121,7 +121,7 @@ def _handle_failure(engine, job_id: UUID, owner: str, reason: str, *, retryable:
         db.commit()
 
 
-def _commit_page(engine, job_id: UUID, owner: str, page: dict) -> None:
+def _commit_page(engine, job_id: UUID, owner: str, page: dict, credential: str) -> None:
     now = datetime.now(timezone.utc)
     with Session(engine) as db:
         job = db.scalar(
@@ -134,7 +134,7 @@ def _commit_page(engine, job_id: UUID, owner: str, page: dict) -> None:
         connection = db.scalar(select(SocialConnection).where(SocialConnection.id == job.connection_id).with_for_update())
         checkpoint = False
         if (connection is None or connection.status != "connected" or not connection.encrypted_token
-                or connection.is_demo or connection.workspace_id != job.workspace_id):
+                or connection.is_demo or connection.workspace_id != job.workspace_id or connection.encrypted_token != credential):
             job.status = "cancelled"
             job.last_error = "Facebook Page disconnected during ingestion"
             job.finished_at = now
@@ -193,7 +193,7 @@ def process_one_page(engine, settings: Settings) -> bool:
         _handle_failure(engine, job_id, owner, "Temporary Facebook network error", retryable=True)
     else:
         try:
-            _commit_page(engine, job_id, owner, result)
+            _commit_page(engine, job_id, owner, result, ciphertext)
         except ValueError:
             _handle_failure(engine, job_id, owner, "Comment scope or content conflict", retryable=False)
     return True
@@ -207,8 +207,8 @@ def check_worker_ready(engine, settings: Settings) -> None:
             # A revision marker alone is insufficient: verify mapped columns
             # on the real relations used by the worker, without reading rows.
             revisions = connection.execute(text("SELECT version_num FROM alembic_version")).scalars().all()
-            if len(revisions) != 1 or revisions[0] in ("0001_baseline", "0002_comment_ingestion", "0003_comment_attachments", "0004_comment_versions"):
-                raise RuntimeError("Ingestion schema revision 0005 or compatible successor required")
+            if len(revisions) != 1 or revisions[0] in ("0001_baseline", "0002_comment_ingestion", "0003_comment_attachments", "0004_comment_versions", "0005_comment_filter_index"):
+                raise RuntimeError("Ingestion schema revision 0006 or compatible successor required")
             for model in (CommentIngestionJob, SocialConnection, SocialPost, SocialAuthor, SocialComment, PostSyncState, CommentVersion, OutboxEvent):
                 connection.execute(select(model).limit(0))
     except Exception:

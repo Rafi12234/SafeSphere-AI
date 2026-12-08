@@ -5,6 +5,8 @@ from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import Session
 
 from .auth import router as auth_router
+from .lifecycle import router as lifecycle_router
+from .facebook import _require_origin
 from .facebook import router as facebook_router
 from .posts import router as posts_router
 from .comments import router as comments_router
@@ -20,10 +22,15 @@ app = FastAPI(title="SafeSphere AI Demo API", version="0.1.0")
 async def origin_check(request: Request, call_next):
     # Browser write requests must originate from the configured frontend.
     if request.method in ("POST", "PUT", "PATCH", "DELETE"):
-        origin = request.headers.get("origin")
-        if origin and origin.rstrip("/") != get_settings().app_origin.rstrip("/"):
+        try:
+            _require_origin(request, get_settings())
+        except HTTPException:
             return JSONResponse(status_code=403, content={"detail": "Invalid request origin"})
-    return await call_next(request)
+    response = await call_next(request)
+    response.headers["Cache-Control"] = "no-store, private"
+    response.headers["Referrer-Policy"] = "no-referrer"
+    response.headers["X-Content-Type-Options"] = "nosniff"
+    return response
 
 
 @app.get("/health")
@@ -46,3 +53,5 @@ app.include_router(posts_router)
 app.include_router(comments_router)
 app.include_router(ingestion_router)
 app.include_router(scans_router)
+
+app.include_router(lifecycle_router)
