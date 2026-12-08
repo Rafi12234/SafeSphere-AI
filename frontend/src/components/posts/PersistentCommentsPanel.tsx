@@ -6,6 +6,7 @@ import { Database, Loader2, RefreshCw } from "lucide-react";
 import { apiClient } from "@/lib/api/client";
 import type { PostViewModel } from "@/lib/api/adapters";
 import { CommentContent, type CommentAttachmentData } from "./CommentContent";
+import { AuthorMetadataPanel, type AuthorMetadata } from "./AuthorMetadataPanel";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent } from "@/components/ui/card";
 import { FILTERS, buildStoredPath, buildStatusPath, nextNavigation, previousNavigation, initialNavigation, type ContentFilter } from "./storedCommentPaging";
@@ -32,6 +33,7 @@ type StoredComment = {
   attachment?: CommentAttachmentData | null;
   permalink?: string | null;
   author_name: string | null;
+  author?: AuthorMetadata | null;
   created_time: string | null;
   content_type: string;
   content_version: number;
@@ -114,6 +116,7 @@ function SavedCommentBrowser({ postId, state }: { postId: string; state?: SyncSt
               <span className="text-xs text-muted-foreground">{comment.content_type} · {comment.content_version
                 ? "v" + comment.content_version : "legacy capture"}{comment.source_status !== "available" ? " · " + comment.source_status : ""}</span>
             </div>
+            {comment.author && <AuthorMetadataPanel key={comment.author.id} author={comment.author} />}
             <CommentContent message={comment.message} attachment={comment.attachment} permalink={comment.permalink} stored />
           </li>
         ))}

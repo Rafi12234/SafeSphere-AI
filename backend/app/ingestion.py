@@ -17,11 +17,12 @@ from sqlalchemy import and_, select, tuple_
 from sqlalchemy.orm import Session
 
 from .config import get_settings
+from .authors import author_view
 from .comment_versions import sync_state
 from .comments import attachment_for_view
 from .db import get_db
 from .facebook import _require_origin, _workspace_context
-from .models import AuditLog, CommentIngestionJob, SocialComment, SocialPost, Workspace, PostSyncState
+from .models import AuditLog, CommentIngestionJob, SocialComment, SocialPost, Workspace, PostSyncState, SocialAuthor
 from .posts import _selected_connection
 
 router = APIRouter(prefix="/ingestion", tags=["comment-ingestion"])
@@ -276,6 +277,12 @@ def list_stored_comments(
     rows = _timeline_page(db, criteria, limit + 1, position)
     has_more = len(rows) > limit
     visible = rows[:limit]
+    author_ids = {comment.author_id for comment in visible if comment.author_id is not None}
+    authors = {author.id: author for author in db.scalars(select(SocialAuthor).where(
+        SocialAuthor.id.in_(author_ids), SocialAuthor.workspace_id == workspace_id,
+        SocialAuthor.connection_id == connection.id, SocialAuthor.is_demo.is_(False),
+        SocialAuthor.identity_quality == "provider_id", SocialAuthor.provider_author_id.is_not(None),
+    )).all()} if author_ids else {}
     return {
         "enabled": True,
         "post_id": str(post_id),
@@ -286,6 +293,7 @@ def list_stored_comments(
             "attachment": attachment_for_view(comment.attachment_metadata, settings, workspace_id, comment.connection_id, comment.post_id),
             "permalink": comment.permalink,
             "author_name": comment.author_display_name,
+            "author": author_view(authors.get(comment.author_id)),
             "created_time": _iso(comment.published_at),
             "provider_comment_id": comment.provider_comment_id,
             "content_version": comment.current_version,
