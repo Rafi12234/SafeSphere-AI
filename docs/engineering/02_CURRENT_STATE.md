@@ -9,14 +9,14 @@ Snapshot: 2026-12-08; code baseline `8b9c71ed1a23676fbccd503e94e369f059afefe0` (
 | Text/replies, scoped authors, permalinks | VERIFIED limited | filter=stream; parent field opt-in not live verified; no universal ID inference |
 | Images/GIF/video | VERIFIED local | #9–11; normalized metadata and ticketed same-origin video; no permanent bytes |
 | Neon schema 0001–0009 | VERIFIED | 31 physical tables incl alembic_version; reviewed direct SQL, backups and preserved data |
-| Persistent worker and replay | VERIFIED limited + CI | #13; 6 completed jobs now, no duplicate groups; live crash/recovery not proven |
+| Persistent worker and replay | VERIFIED limited + CI | #13; 7 completed jobs at follow-up, no duplicate groups; live crash/recovery not proven |
 | Versioning/outbox | VERIFIED limited + CI | #14; 8/8 real rows versioned, 9 versions and 9 outbox rows; dispatcher not implemented |
 | DB-first stored timeline | CODED/TESTED + local saved-view use | #15; chronological 50-row pages/filter, no Meta history on read, bounded live diagnostic |
 | Security lifecycle | CODED/TESTED | #16; owner-confirmed local purge/refusal of dependent data, cancellation, retention review; no live deletion/restore/rotation/full policy signoff |
 | Scoped author metadata | CODED/TESTED | #17; manual unverified URL, opt-in avatar cache default off; app lookup and live permission smoke outstanding |
 | Shared Meta gateway | VERIFIED limited + CI | #18; 2 budget buckets, local usage; weighted fairness/load test pending |
-| Bounded refresh/scheduler | VERIFIED limited + CI | #20; 3 completed windows, 1 new + 1 changed + 22 unchanged observations, one enabled schedule; automatic due-trigger not independently distinguishable from manual run |
-| Unified sequential fetch/AI barrier + one-click UI | TODO | SS-050/051 then SS-017/018; existing UI still exposes import/window/hourly/history controls, worker still pages independently of AI |
+| Bounded refresh/scheduler | VERIFIED limited + CI | #20; 4 completed windows at follow-up; earlier snapshot 1 new + 1 changed + 22 unchanged observations, one enabled schedule; automatic due-trigger not independently distinguishable from manual run |
+| Unified sequential fetch/AI barrier + one-click UI | TODO | SS-050/051 then SS-017/018; transitional simple preparation UI; engineering controls collapsed, worker still pages independently of AI |
 | Verified event-driven webhooks | TODO | SS-042; actual remote deletion/order not verified |
 | Private permanent media/object playback | TODO | SS-044/045 |
 | Outbox dispatcher, real AI A1–A5, MCP/RAG | TODO | Existing outbox only; no real inference |
@@ -44,3 +44,6 @@ Applied SQL: 0002–0009 (0001 baseline stamp), backup branch created before rev
 ## Next
 
 Implement remaining G2 per [roadmap](16_IMPLEMENTATION_PLAN.md) and [unified workflow](18_UNIFIED_BATCH_WORKFLOW.md), starting SS-042 and then storage/dispatcher/batch barrier/simplified preparation UI. Actual Start Analysis requires real AI, cost and privacy gates. No new external activation from this documentation change. Local security/retention/restore, author/parent permissions and scheduled-trigger evidence remain open.
+
+### Follow-up after PR #21
+Read-only Neon 0009: 8 real comments, all versioned, 9 versions/outbox, 7 completed jobs (4 windows), no active jobs, 1 enabled schedule, 2 rate buckets. Prior counts are earlier snapshots. SS-051 transitional UI only: normal Posts screen offers Prepare comments or limited Check for updates, plain status and optional saved comments; advanced import/history/window/schedule/author details remain collapsed. Demo scan primary action only for demo Page. No analysis run, barrier, new schema, cost or automatic monitoring activation. Browser smoke pending.
