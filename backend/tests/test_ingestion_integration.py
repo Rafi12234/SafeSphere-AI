@@ -432,3 +432,105 @@ def test_bounded_refresh_schedule_and_cursor_recovery(monkeypatch):
         assert not db.get(PostSyncSchedule,post_id).enabled
     client.close()
     outsider.close()
+
+
+def test_d13_analysis_barrier_is_separate_from_preparation(monkeypatch):
+    """Synthetic provider and terminal-stage fixtures; no AI or Meta calls."""
+    from datetime import datetime, timedelta, timezone
+    from sqlalchemy import text
+    from app.batch_boundary import release_ready_batch
+    settings=get_settings().model_copy(update={"comment_ingestion_enabled":True,
+        "meta_gateway_enabled":True,"facebook_token_encryption_key":Fernet.generate_key().decode()})
+    monkeypatch.setattr(ingestion,"get_settings",lambda:settings)
+    client,workspace=account()
+    conn_id,post_id=fixture_page(workspace,settings)
+    engine=get_engine()
+    with Session(engine) as db:
+        job=CommentIngestionJob(workspace_id=workspace,connection_id=conn_id,post_id=post_id,
+                                execution_kind="analysis",sync_mode="history",status="pending")
+        db.add(job)
+        db.commit()
+        job_id=job.id
+    calls=[]
+    def provider(*args,**kwargs):
+        cursor=args[4]
+        calls.append(cursor)
+        if cursor is None:
+            return {"comments":[
+                {"id":"a","message":"text"},
+                {"id":"b","attachment":{"media_type":"image"}},
+                {"id":"c","attachment":{"media_type":"gif"}},
+                {"id":"d","message":"mixed","attachment":{"media_type":"video"}},
+            ],"next_cursor":"second"}
+        assert cursor=="second"
+        return {"comments":[{"id":"e","message":"final"}],"next_cursor":None}
+    monkeypatch.setattr(ingestion_worker,"fetch_comment_batch",provider)
+    assert not ingestion_worker.process_one_page(engine,settings)  # production worker cannot claim analysis
+    assert calls==[]
+    assert ingestion_worker.process_one_page(engine,settings,allow_analysis=True)
+    with Session(engine) as db:
+        job=db.get(CommentIngestionJob,job_id)
+        assert job.status=="awaiting_analysis" and job.pages_fetched==1 and job.next_cursor=="second"
+        batch=db.execute(text("SELECT id,member_count FROM analysis_batches WHERE job_id=:j"),{"j":job_id}).one()
+        assert batch.member_count==4
+        lanes=db.execute(text("SELECT stage FROM analysis_batch_stages WHERE batch_id=:b"),{"b":batch.id}).scalars().all()
+        assert sorted(lanes)==["fusion","gif","image","text","text","video"]
+        batch_id=batch.id
+    assert not ingestion_worker.process_one_page(engine,settings,allow_analysis=True)
+    assert not release_ready_batch(engine,job_id)
+    assert calls==[None]
+    assert client.post("/ingestion/jobs",headers={"Origin":ORIGIN},json={"post_ids":[str(post_id)]}).status_code==409
+    # Terminal member alone is insufficient: all stage outcomes must be terminal.
+    with Session(engine) as db:
+        db.execute(text("UPDATE analysis_batch_members SET outcome='analyzed' WHERE batch_id=:b"),{"b":batch_id})
+        db.commit()
+    assert not release_ready_batch(engine,job_id)
+    with Session(engine) as db:
+        db.execute(text("UPDATE analysis_batch_stages SET status='succeeded' WHERE batch_id=:b"),{"b":batch_id})
+        db.commit()
+    assert release_ready_batch(engine,job_id)
+    assert not release_ready_batch(engine,job_id)  # idempotent barrier release
+    with Session(engine) as db:
+        job=db.get(CommentIngestionJob,job_id)
+        assert job.status=="pending"
+        job.available_at=datetime.now(timezone.utc)-timedelta(seconds=1)
+        db.commit()
+    assert ingestion_worker.process_one_page(engine,settings,allow_analysis=True)
+    assert calls==[None,"second"]
+    with Session(engine) as db:
+        job=db.get(CommentIngestionJob,job_id)
+        assert job.status=="awaiting_analysis" and job.next_cursor is None
+        second=db.execute(text("SELECT id FROM analysis_batches WHERE job_id=:j AND page_number=2"),{"j":job_id}).scalar_one()
+        db.execute(text("UPDATE analysis_batch_stages SET status='failed' WHERE batch_id=:b"),{"b":second})
+        db.execute(text("UPDATE analysis_batch_members SET outcome='failed' WHERE batch_id=:b"),{"b":second})
+        db.commit()
+    assert release_ready_batch(engine,job_id)
+    with Session(engine) as db:
+        job=db.get(CommentIngestionJob,job_id)
+        assert job.status=="failed" and job.analysis_partial and job.coverage=="incomplete"
+    client.close()
+
+
+def test_d13_disconnect_cancels_waiting_batch(monkeypatch):
+    from sqlalchemy import text
+    from app.batch_boundary import release_ready_batch
+    settings=get_settings().model_copy(update={"comment_ingestion_enabled":True,
+        "facebook_token_encryption_key":Fernet.generate_key().decode()})
+    monkeypatch.setattr(ingestion,"get_settings",lambda:settings)
+    client,workspace=account()
+    conn_id,post_id=fixture_page(workspace,settings)
+    engine=get_engine()
+    with Session(engine) as db:
+        job=CommentIngestionJob(workspace_id=workspace,connection_id=conn_id,post_id=post_id,
+                               execution_kind="analysis",sync_mode="history",status="pending")
+        db.add(job)
+        db.commit()
+        job_id=job.id
+    monkeypatch.setattr(ingestion_worker,"fetch_comment_batch",lambda *a,**k:{"comments":[{"id":"a","message":"CI"}],"next_cursor":"next"})
+    assert ingestion_worker.process_one_page(engine,settings,allow_analysis=True)
+    assert client.delete("/facebook/connection",params={"connection_id":str(conn_id)},headers={"Origin":ORIGIN}).status_code==200
+    assert not release_ready_batch(engine,job_id)
+    with Session(engine) as db:
+        assert db.get(CommentIngestionJob,job_id).status=="cancelled"
+        assert db.execute(text("SELECT status FROM analysis_batches WHERE job_id=:j"),{"j":job_id}).scalar_one()=="cancelled"
+    client.close()
