@@ -139,6 +139,7 @@ def complete_local_deletion(connection_id: UUID, request_id: UUID, payload: Purg
     db.execute(text("""DELETE FROM social_authors a WHERE a.workspace_id=:w AND a.connection_id=:c AND NOT a.is_demo
         AND NOT EXISTS (SELECT 1 FROM social_comments sc WHERE sc.author_id=a.id)
         AND NOT EXISTS (SELECT 1 FROM incidents i WHERE i.author_id=a.id)"""), params)
+    db.execute(text("DELETE FROM post_sync_schedules WHERE workspace_id=:w AND connection_id=:c"), params)
     db.execute(text("DELETE FROM post_sync_state WHERE workspace_id=:w AND connection_id=:c"), params)
     db.execute(text("DELETE FROM comment_ingestion_jobs WHERE workspace_id=:w AND connection_id=:c"), params)
     # Cached real post content is also platform data. Keep only post IDs needed

@@ -83,6 +83,8 @@ def _audit(db: Session, workspace_id: UUID, user_id: UUID, event: str, connectio
 
 def cancel_connection_jobs(db, workspace_id, connection_id, now):
     # Lock jobs before connection update, matching the worker's job->connection order.
+    db.execute(text("UPDATE post_sync_schedules SET enabled=false,updated_at=:now WHERE workspace_id=:w AND connection_id=:c"),
+               {"now":now,"w":workspace_id,"c":connection_id})
     jobs = db.scalars(select(CommentIngestionJob).where(
         CommentIngestionJob.workspace_id == workspace_id,
         CommentIngestionJob.connection_id == connection_id,
@@ -90,6 +92,7 @@ def cancel_connection_jobs(db, workspace_id, connection_id, now):
     ).order_by(CommentIngestionJob.id).with_for_update()).all()
     for job in jobs:
         job.status = "cancelled"
+        job.coverage = "incomplete"
         job.lease_owner = None
         job.lease_until = None
         job.next_cursor = None

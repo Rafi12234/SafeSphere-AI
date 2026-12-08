@@ -30,6 +30,8 @@ from .db import get_engine
 from .facebook_service import MetaAPIError, require_facebook_setup
 from .models import CommentIngestionJob, SocialAuthor, SocialComment, SocialConnection, SocialPost, PostSyncState, CommentVersion, OutboxEvent
 from .comment_versions import persist_page, sync_state
+from .reconciliation import enqueue_due
+from .models import PostSyncSchedule
 from .posts_service import decrypt_page_token
 
 log = logging.getLogger("safesphere.ingestion")
@@ -117,9 +119,29 @@ def _handle_failure(engine, job_id: UUID, owner: str, reason: str, *, retryable:
             job.available_at = now + timedelta(seconds=seconds)
         else:
             job.status = "failed"
+            job.coverage = "incomplete"
             job.finished_at = now
         sync_state(db, job, now)
         db.commit()
+
+
+def _recover_cursor(engine, job_id, owner):
+    """Restart once; preserve committed observations and original page budget."""
+    with Session(engine) as db:
+        job = db.scalar(select(CommentIngestionJob).where(CommentIngestionJob.id == job_id).with_for_update())
+        if job is None or job.status != "running" or job.lease_owner != owner or job.cursor_restarts >= 1 or not job.next_cursor:
+            return False
+        now = datetime.now(timezone.utc)
+        job.cursor_restarts += 1
+        job.next_cursor = None
+        job.status = "pending"
+        job.lease_owner = job.lease_until = None
+        job.last_error = "Continuation rejected; restarting from first page once"
+        job.available_at = now + timedelta(seconds=2)
+        job.updated_at = now
+        sync_state(db,job,now)
+        db.commit()
+        return True
 
 
 def _commit_page(engine, job_id: UUID, owner: str, page: dict, credential: str) -> None:
@@ -137,6 +159,7 @@ def _commit_page(engine, job_id: UUID, owner: str, page: dict, credential: str) 
         if (connection is None or connection.status != "connected" or not connection.encrypted_token
                 or connection.is_demo or connection.workspace_id != job.workspace_id or connection.encrypted_token != credential):
             job.status = "cancelled"
+            job.coverage = "incomplete"
             job.last_error = "Facebook Page disconnected during ingestion"
             job.finished_at = now
         else:
@@ -152,12 +175,19 @@ def _commit_page(engine, job_id: UUID, owner: str, page: dict, credential: str) 
             job.next_cursor = page["next_cursor"]
             job.retry_count = 0
             job.last_error = None
-            if job.pages_fetched >= MAX_PAGES_PER_JOB and job.next_cursor:
-                job.status = "failed"
-                job.last_error = "Safety limit reached; ingestion incomplete"
-                job.finished_at = now
-            elif not job.next_cursor:
+            if not job.next_cursor:
                 job.status = "completed"
+                job.coverage = "exhausted"
+                job.finished_at = now
+            elif job.sync_mode == "window" and job.pages_fetched >= job.page_budget:
+                job.status = "completed"
+                job.coverage = "bounded"
+                job.next_cursor = None
+                job.finished_at = now
+            elif job.pages_fetched >= MAX_PAGES_PER_JOB:
+                job.status = "failed"
+                job.coverage = "incomplete"
+                job.last_error = "Safety limit reached; ingestion incomplete"
                 job.finished_at = now
             else:
                 job.status = "pending"
@@ -181,10 +211,12 @@ def process_one_page(engine, settings: Settings) -> bool:
         post_id, ciphertext, cursor, page_id = _source_for_job(engine, job_id)
         token = decrypt_page_token(ciphertext, settings)
         with httpx.Client(timeout=15.0, follow_redirects=False) as client:
-            result = fetch_comment_batch(client, settings, post_id, token, cursor, page_id=page_id)
+            result = fetch_comment_batch(client, settings, post_id, token, cursor, page_id=page_id, strict_paging=True)
     except (ConnectionUnavailable, ValueError):
         _handle_failure(engine, job_id, owner, "Facebook Page unavailable; reconnect or reselect it", retryable=False)
     except MetaAPIError as exc:
+        if exc.cursor_rejected and _recover_cursor(engine,job_id,owner):
+            return True
         # MetaAPIError.detail is intentionally sanitized by facebook_service.
         _handle_failure(
             engine, job_id, owner, exc.detail,
@@ -209,9 +241,9 @@ def check_worker_ready(engine, settings: Settings) -> None:
             # A revision marker alone is insufficient: verify mapped columns
             # on the real relations used by the worker, without reading rows.
             revisions = connection.execute(text("SELECT version_num FROM alembic_version")).scalars().all()
-            if len(revisions) != 1 or revisions[0] in ("0001_baseline", "0002_comment_ingestion", "0003_comment_attachments", "0004_comment_versions", "0005_comment_filter_index", "0006_security_lifecycle", "0007_author_metadata"):
-                raise RuntimeError("Ingestion schema revision 0008 or compatible successor required")
-            for model in (CommentIngestionJob, SocialConnection, SocialPost, SocialAuthor, SocialComment, PostSyncState, CommentVersion, OutboxEvent):
+            if len(revisions) != 1 or revisions[0] in ("0001_baseline", "0002_comment_ingestion", "0003_comment_attachments", "0004_comment_versions", "0005_comment_filter_index", "0006_security_lifecycle", "0007_author_metadata", "0008_meta_rate_buckets"):
+                raise RuntimeError("Ingestion schema revision 0009 or compatible successor required")
+            for model in (CommentIngestionJob, SocialConnection, SocialPost, SocialAuthor, SocialComment, PostSyncState, CommentVersion, OutboxEvent, PostSyncSchedule):
                 connection.execute(select(model).limit(0))
             connection.execute(text("SELECT bucket_key,scope,next_allowed_at,cooldown_until FROM meta_rate_buckets LIMIT 0"))
     except Exception:
@@ -243,8 +275,12 @@ def run_worker(*, check_only: bool = False) -> None:
     signal.signal(signal.SIGTERM, stop)
     signal.signal(signal.SIGINT, stop)
     log.info("SafeSphere comment ingestion worker started")
+    next_scheduler_tick = 0.0
     while not stopped:
         try:
+            if time.monotonic() >= next_scheduler_tick:
+                next_scheduler_tick = time.monotonic() + 10
+                enqueue_due(engine, settings)
             worked = process_one_page(engine, settings)
         except Exception:
             # Keep process alive after transient DB failures. Exception bodies

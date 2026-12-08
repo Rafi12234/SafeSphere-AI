@@ -1,6 +1,6 @@
 # 16 — A–Z implementation plan and living status board
 
-**Current gate:** G1 data foundation. Existing real live multimodal retrieval works on the controlled Page, schema updated; local worker and initial persisted viewer verified; SS-008 versioned storage is the current implementation task. Do not start real AI on live browser fetches. Planning IDs preserve original SS-001–041 where applicable; SS-042+ added for explicit storage, webhooks and scale-first architecture. IDs are not actual GitHub issue numbers. Status as of 2026-12-07, update each PR. DRI roles defined in [workflow](17_WORKFLOW_AND_DECISIONS.md); names unassigned unless team confirms.
+**Current gate:** G2 incremental synchronization and scalable storage. Existing real live multimodal retrieval works on the controlled Page, schema updated; local worker and initial persisted viewer verified; SS-008 versioned storage is the current implementation task. Do not start real AI on live browser fetches. Planning IDs preserve original SS-001–041 where applicable; SS-042+ added for explicit storage, webhooks and scale-first architecture. IDs are not actual GitHub issue numbers. Status as of 2026-12-07, update each PR. DRI roles defined in [workflow](17_WORKFLOW_AND_DECISIONS.md); names unassigned unless team confirms.
 
 ## Completed baseline (G0)
 
@@ -34,7 +34,7 @@
 | Task / DRI | Status | Depends | Deliverable and exit |
 |---|---|---|---|
 | SS-006 M2/M1 | CODED — shared Graph gateway, cooldown and pacing; coordinated live activation pending | 004 | Central Graph gateway usage headers, shared app/Page budget, fair scheduling, cooldown, bounded retry |
-| SS-007 M2 | TODO | 006,008 | Scheduler/delta strategy, new/edit/remove/unknown, stale-event reconciliation and cursor recovery |
+| SS-007 M2 | CODED — bounded reconciliation and opt-in scheduler; verified webhook changes pending | 006,008 | Scheduler/delta strategy, new/edit/remove/unknown, stale-event reconciliation and cursor recovery |
 | SS-042 M2/M1 | TODO | 006,008 | Verified Page webhook challenge/signature, durable inbox dedup, event replay, pages_manage_metadata test; fallback scheduler if blocked |
 | SS-044 M1/M2 | TODO | 008,010 | S3-compatible private storage adapter, schema asset/occurrence/derivatives, validated download/size/hash/TTL, cleanup |
 | SS-045 M2/M5 | TODO | 044 | Stored media playback from own object storage, thumbnails, GIF/video source availability, no repeat Meta fetch |
@@ -107,3 +107,5 @@ SS-010 also implements explicit owner/password-confirmed local purge for disconn
 SS-010 merged PR #16 and 0006 applied directly to Neon (29 tables, 37 comments incl 7 real preserved). SS-043 adds 0007, on-demand Page-scoped avatar metadata behind disabled-by-default feature flag, 24h success/denial cache and 15min retry cooldown, user-supplied URL provenance without matching inferred identity. No automatic enrichment or bulk scraping. G1 code implementation complete when CI passes; live 0004+ browser refresh/version smoke, permitted author lookup, security runtime/retention/restore/rotation gates still pending. G2 gateway development may proceed without enabling public or unreviewed provider features.
 
 G2 begins with SS-006 0008 shared app/Page pacing and usage cooldown. Live 0007 applied (37 comments/6 authors preserved, no enrichment performed). Gateway is off until API+worker set META_GATEWAY_ENABLED=true together; default local spacing 250ms app/1000ms Page, not Meta quota. CI verifies no network call on denial, header parsing and cross-Page budget, monotonic cooldown, retry deferral. One-page queue fairness remains baseline; weighted scheduling, full BUC mapping, exact quota and load validation remain pending.
+
+SS-007 0009 adds bounded provider-order windows, explicit coverage and per-post schedules, once-only continuation recovery; no since or newest-first assumption. User confirmed session hotfix; Neon 0008 showed 7/7 versioned comments, 2 gateway buckets and 1 active session, no unfinished jobs. Live 0009 activation/smoke pending. Actual remote deletion and event ordering need SS-042; absence never marks deleted. No automatic schedules enabled. G1 operational restore/retention and provider author/parent smoke still pending.

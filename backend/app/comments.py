@@ -160,7 +160,7 @@ def _comment_record(value: object) -> dict | None:
 
 
 def fetch_comment_batch(
-    client: httpx.Client, settings, post_id: str, token: str, after: str | None = None, *, page_id: str | None = None,
+    client: httpx.Client, settings, post_id: str, token: str, after: str | None = None, *, page_id: str | None = None, strict_paging: bool = False,
 ) -> dict:
     # post_id comes from our own SocialPost row, not an arbitrary Graph path.
     # A Page-owned post ID is numeric or pageId_postId; reject unexpected paths.
@@ -178,7 +178,12 @@ def fetch_comment_batch(
         params["fields"] = COMMENT_FIELDS + ",parent{id}"
     if after is not None:
         params["after"] = after
-    data = graph_get(client, settings, f"{post_id}/comments", token, params=params, page_id=page_id or (post_id.split("_",1)[0] if "_" in post_id else None))
+    try:
+        data = graph_get(client, settings, f"{post_id}/comments", token, params=params, page_id=page_id or (post_id.split("_",1)[0] if "_" in post_id else None))
+    except MetaAPIError as exc:
+        if strict_paging and after and exc.provider_code == 100:
+            raise MetaAPIError("Meta rejected continuation",400,cursor_rejected=True) from None
+        raise
     items = data.get("data")
     if not isinstance(items, list):
         raise MetaAPIError("Meta returned an unexpected comment list", 502)
@@ -191,6 +196,8 @@ def fetch_comment_batch(
         candidate = cursors.get("after") if isinstance(cursors, dict) else None
         if isinstance(candidate, str) and 0 < len(candidate) <= 512 and candidate != after:
             next_cursor = candidate
+        elif strict_paging:
+            raise MetaAPIError("Invalid or repeated Meta continuation",400,cursor_rejected=True)
     return {"comments": comments, "next_cursor": next_cursor}
 
 

@@ -21,6 +21,7 @@ class Settings(BaseSettings):
     facebook_redirect_uri: str = "http://localhost:3000/api/facebook/callback"
     facebook_graph_version: str = "v27.0"
     facebook_token_encryption_key: str = ""
+    comment_scheduler_enabled: bool = False  # Requires gateway and explicit per-post schedule.
     meta_gateway_enabled: bool = False  # Enable together on API and workers after schema/preflight.
     meta_app_min_interval_ms: int = 250  # Local policy; not Meta's published quota.
     meta_page_min_interval_ms: int = 1000

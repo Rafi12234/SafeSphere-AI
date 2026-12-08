@@ -85,12 +85,17 @@ def fingerprint(value):
 def sync_state(db, job, now, *, checkpoint=False):
     values = dict(post_id=job.post_id, workspace_id=job.workspace_id,
                   connection_id=job.connection_id, last_job_id=job.id,
-                  status=job.status, history_cursor=job.next_cursor,
+                  status=job.status,
                   last_error=job.last_error, updated_at=now)
+    if job.sync_mode == "history":
+        values["history_cursor"] = job.next_cursor
     if checkpoint:
         values["last_checkpoint_at"] = now
     if job.status == "completed":
-        values["last_success_at"] = now
+        if job.sync_mode == "history":
+            values["last_success_at"] = now
+        else:
+            values["last_window_success_at"] = now
     stmt = insert(PostSyncState).values(**values)
     db.execute(stmt.on_conflict_do_update(
         index_elements=[PostSyncState.post_id],

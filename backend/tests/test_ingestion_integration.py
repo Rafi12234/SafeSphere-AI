@@ -358,3 +358,77 @@ def test_local_budget_deferral_preserves_provider_retry_budget(monkeypatch):
         assert row.status=="retry" and row.retry_count==0
         assert (row.available_at-row.updated_at).total_seconds()>=180
     client.close()
+
+
+def test_bounded_refresh_schedule_and_cursor_recovery(monkeypatch):
+    from datetime import datetime, timedelta, timezone
+    from app.reconciliation import enqueue_due
+    from app.models import PostSyncSchedule
+    from app.facebook_service import MetaAPIError
+    settings = get_settings().model_copy(update={"comment_ingestion_enabled":True,
+        "meta_gateway_enabled":True,"comment_scheduler_enabled":True,
+        "facebook_token_encryption_key":Fernet.generate_key().decode()})
+    monkeypatch.setattr(ingestion,"get_settings",lambda:settings)
+    client, workspace=account()
+    conn_id,post_id=fixture_page(workspace,settings)
+    engine=get_engine()
+    headers={"Origin":ORIGIN}
+    body={"post_ids":[str(post_id)]}
+    schedule_url=f"/ingestion/posts/{post_id}/schedule"
+    assert client.post("/ingestion/jobs",json={**body,"mode":"window"},headers=headers).status_code==409
+    assert client.put(schedule_url,json={"enabled":True},headers=headers).status_code==409
+    first=client.post("/ingestion/jobs",json=body,headers=headers).json()["jobs"][0]
+    monkeypatch.setattr(ingestion_worker,"fetch_comment_batch",lambda *a,**k:{
+        "comments":[{"id":"first","message":"original"},{"id":"absent","message":"not observed next time"}],"next_cursor":None})
+    assert ingestion_worker.process_one_page(engine,settings)
+    with Session(engine) as db:
+        old_success=db.get(PostSyncState,post_id).last_success_at
+    request=client.post("/ingestion/jobs",json={**body,"mode":"window","page_budget":1},headers=headers)
+    assert request.status_code==202,request.text
+    wid=UUID(request.json()["jobs"][0]["id"])
+    monkeypatch.setattr(ingestion_worker,"fetch_comment_batch",lambda *a,**k:{
+        "comments":[{"id":"first","message":"edited"},{"id":"new","message":"new"}],"next_cursor":"more"})
+    assert ingestion_worker.process_one_page(engine,settings)
+    with Session(engine) as db:
+        job=db.get(CommentIngestionJob,wid)
+        assert job.status=="completed" and job.coverage=="bounded" and job.next_cursor is None
+        assert (job.comments_new,job.comments_changed)==(1,1)
+        sync=db.get(PostSyncState,post_id)
+        assert sync.last_success_at==old_success and sync.last_window_success_at
+        absent=db.scalar(select(SocialComment).where(SocialComment.post_id==post_id,SocialComment.provider_comment_id=="absent"))
+        assert absent.source_status=="available"
+    configured=client.put(schedule_url,json={"enabled":True,"interval_minutes":15,"page_budget":2},headers=headers)
+    assert configured.status_code==200,configured.text
+    outsider,_=account()
+    assert outsider.put(schedule_url,json={"enabled":True},headers=headers).status_code==404
+    future=datetime.now(timezone.utc)+timedelta(minutes=16)
+    assert enqueue_due(engine,settings,now=future)==1
+    assert enqueue_due(engine,settings,now=future)==0
+    with Session(engine) as db:
+        queued=db.scalar(select(CommentIngestionJob).where(CommentIngestionJob.post_id==post_id,CommentIngestionJob.status=="pending"))
+        assert queued.sync_mode=="window" and queued.page_budget==2
+        sid=queued.id
+    monkeypatch.setattr(ingestion_worker,"fetch_comment_batch",lambda *a,**k:{"comments":[],"next_cursor":"expired"})
+    assert ingestion_worker.process_one_page(engine,settings)
+    with Session(engine) as db:
+        db.get(CommentIngestionJob,sid).available_at=datetime.now(timezone.utc)-timedelta(seconds=1)
+        db.commit()
+    def invalid(*a,**k):
+        raise MetaAPIError("invalid continuation",400,cursor_rejected=True)
+    monkeypatch.setattr(ingestion_worker,"fetch_comment_batch",invalid)
+    assert ingestion_worker.process_one_page(engine,settings)
+    with Session(engine) as db:
+        job=db.get(CommentIngestionJob,sid)
+        assert job.cursor_restarts==1 and job.next_cursor is None and job.pages_fetched==1 and job.status=="pending"
+        job.available_at=datetime.now(timezone.utc)-timedelta(seconds=1)
+        db.commit()
+    monkeypatch.setattr(ingestion_worker,"fetch_comment_batch",lambda *a,**k:{"comments":[],"next_cursor":"more"})
+    assert ingestion_worker.process_one_page(engine,settings)
+    with Session(engine) as db:
+        job=db.get(CommentIngestionJob,sid)
+        assert job.coverage=="bounded" and job.pages_fetched==2
+    assert client.delete("/facebook/connection",params={"connection_id":str(conn_id)},headers=headers).status_code==200
+    with Session(engine) as db:
+        assert not db.get(PostSyncSchedule,post_id).enabled
+    client.close()
+    outsider.close()
