@@ -71,3 +71,5 @@ ID, owner, dependency/status, problem and non-goals, inspected source/commit, AP
 - 2026-12-08: SS-043 merged #17 and 0007 applied directly to Neon; 37 comments and 6 authors preserved. G2 begins SS-006 shared app/Page Meta pacing and sanitized usage cooldown (0008), flag disabled until coordinated runtime verification. Weighted fairness and production load remain later gates.
 
 - 2026-12-08: fixed SS-010 legacy/expired-cookie redirect regression. Login/register always accessible; protected routes retain missing-cookie gate; backend clears rejected /auth/me cookie; client performs one 401 redirect and no unauthorized retry; successful login clears cached workspace data and navigates once. Added routing regression and legacy-cookie login recovery tests. No schema change.
+
+- 2026-12-08: SS-007 0009 bounded reconciliation windows, coverage, per-post scheduler and once-only cursor restart. Live gateway/version initialization verified by aggregate Neon read; no actual remote deletion inferred. No production schedule enabled; apply reviewed SQL after CI.
