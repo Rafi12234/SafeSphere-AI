@@ -11,7 +11,7 @@ from app.models import SocialConnection, CommentIngestionJob
 from app import ingestion
 from cryptography.fernet import Fernet
 from app.facebook_service import encrypt_page_token
-from app.models import SocialPost
+from app.models import SocialPost, SocialComment
 
 pytestmark = pytest.mark.skipif(os.getenv("SAFESPHERE_RUN_DB_TESTS") != "1", reason="Disposable PG only")
 ORIGIN = "http://localhost:3000"
@@ -51,6 +51,7 @@ def test_retention_and_deletion_request_are_scoped_and_cancel_work(monkeypatch):
         db.add(SocialPost(id=pid, workspace_id=workspace, connection_id=cid, provider_post_id="123_456", is_demo=False))
         db.commit()
     url = "/lifecycle/connections/" + str(cid)
+    assert client.get(url).json()["retention_days"] is None
     assert outsider.get(url).status_code == 404
     assert client.put(url+"/retention", headers=HEADERS, json={"days":30,"password":"incorrect"}).status_code == 403
     assert client.put(url+"/retention", headers=HEADERS, json={"days":30,"password":PASSWORD}).status_code == 200
@@ -67,5 +68,19 @@ def test_retention_and_deletion_request_are_scoped_and_cancel_work(monkeypatch):
         assert conn.encrypted_token is None and conn.status == "disconnected"
         assert db.get(CommentIngestionJob,UUID(job.json()["jobs"][0]["id"])).status == "cancelled"
     assert client.get(f"/ingestion/posts/{pid}/comments").status_code == 404
+    # Synthetic row exercises scoped purge; no production or Meta deletion.
+    with Session(get_engine()) as db:
+        db.add(SocialComment(workspace_id=workspace,connection_id=cid,post_id=pid,
+                             provider_comment_id="ci-comment",comment_text="CI only",is_demo=False))
+        db.commit()
+    complete = url+"/deletion-requests/"+first.json()["id"]+"/complete"
+    assert outsider.post(complete,headers=HEADERS,json={"password":PASSWORD,"confirmation":"DELETE LOCAL PAGE DATA"}).status_code == 404
+    assert client.post(complete,headers=HEADERS,json={"password":PASSWORD,"confirmation":"wrong"}).status_code == 422
+    result = client.post(complete,headers=HEADERS,json={"password":PASSWORD,"confirmation":"DELETE LOCAL PAGE DATA"})
+    assert result.status_code == 200, result.text
+    assert result.json()["comments_deleted"] == 1
+    assert result.json()["backup_erasure_verified"] is False
+    assert client.get(url).json()["stored_comments"] == 0
+    assert client.post(complete,headers=HEADERS,json={"password":PASSWORD,"confirmation":"DELETE LOCAL PAGE DATA"}).status_code == 200
     client.close()
     outsider.close()

@@ -12,7 +12,7 @@ import httpx
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from fastapi.responses import RedirectResponse
 from pydantic import BaseModel
-from sqlalchemy import func, select, update
+from sqlalchemy import func, select, update, text
 from sqlalchemy.orm import Session
 
 from .auth import current_user, current_user_response
@@ -212,6 +212,8 @@ def facebook_callback(
 
         for page in pages:
             row = existing.get(page.page_id)
+            if row is not None and db.execute(text("SELECT 1 FROM data_deletion_requests WHERE connection_id=:id AND status='pending_review'"), {"id": row.id}).scalar_one_or_none():
+                continue  # Do not reactivate a Page while its deletion request is pending.
             if row is None:
                 row = SocialConnection(
                     workspace_id=workspace_id,
