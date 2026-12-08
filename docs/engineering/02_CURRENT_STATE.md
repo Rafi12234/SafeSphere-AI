@@ -45,3 +45,6 @@ Production project on Neon, branch production, database neondb. 0001 baseline la
 ## Next
 
 Implement [SS-002–005 then SS-006–011](16_IMPLEMENTATION_PLAN.md). Existing schema verified, but ingestion not activated/verified. Do not claim data-first UX or full AI system complete.
+
+## 2026-12-08 update
+Local SS-002 preflight and worker startup verified (PR #13); enabled flag and completed ingestion verified by Neon: 1 completed job, 7 real comments, 0 duplicate groups, 3 attachment records, 7 author links and permalinks. User confirmed saved viewer after refresh; no second live job independently observed. SS-008 adds 0004 versioning/state/outbox in code; production remains 0003 until reviewed manual migration and smoke. No hosted worker or public release verified.

@@ -4,6 +4,7 @@ API requests enqueue work and return immediately; only the separately deployed
 worker calls Meta repeatedly. GET comments uses UUID keyset pagination, never
 OFFSET or an unbounded query. Existing fictional scan endpoints remain separate.
 """
+from datetime import datetime, timezone
 from typing import Annotated
 from uuid import UUID
 
@@ -13,6 +14,7 @@ from sqlalchemy import and_, select
 from sqlalchemy.orm import Session
 
 from .config import get_settings
+from .comment_versions import sync_state
 from .comments import attachment_for_view
 from .db import get_db
 from .facebook import _require_origin, _workspace_context
@@ -35,6 +37,9 @@ def _job_json(job: CommentIngestionJob) -> dict:
         "status": job.status,
         "pages_fetched": job.pages_fetched,
         "comments_fetched": job.comments_fetched,
+        "comments_new": job.comments_new,
+        "comments_changed": job.comments_changed,
+        "comments_unchanged": job.comments_unchanged,
         "retry_count": job.retry_count,
         "last_error": job.last_error,
         "created_at": job.created_at.isoformat(),
@@ -76,6 +81,7 @@ def enqueue_comment_ingestion(payload: EnqueueInput, request: Request, db: Sessi
     )).all()
     active = {row.post_id: row for row in existing}
     jobs = []
+    created = []
     for post in posts:
         job = active.get(post.id)
         if job is None:
@@ -87,8 +93,11 @@ def enqueue_comment_ingestion(payload: EnqueueInput, request: Request, db: Sessi
                 status="pending",
             )
             db.add(job)
+            created.append(job)
         jobs.append(job)
     db.flush()
+    for job in created:
+        sync_state(db, job, datetime.now(timezone.utc))
     db.add(AuditLog(
         workspace_id=workspace_id,
         actor_user_id=user_id,
@@ -175,6 +184,8 @@ def list_stored_comments(
             "author_name": comment.author_display_name,
             "created_time": comment.published_at.isoformat() if comment.published_at else None,
             "provider_comment_id": comment.provider_comment_id,
+            "content_version": comment.current_version,
+            "parent_comment_id": str(comment.parent_comment_id) if comment.parent_comment_id else None,
         } for comment in visible],
         "has_more": has_more,
         "next_after_id": str(visible[-1].id) if has_more and visible else None,

@@ -1,6 +1,6 @@
 # 16 — A–Z implementation plan and living status board
 
-**Current gate:** G1 data foundation. Existing real live multimodal retrieval works on the controlled Page, schema updated; persistent worker live verification is the next task. Do not start real AI on live browser fetches. Planning IDs preserve original SS-001–041 where applicable; SS-042+ added for explicit storage, webhooks and scale-first architecture. IDs are not actual GitHub issue numbers. Status as of 2026-12-07, update each PR. DRI roles defined in [workflow](17_WORKFLOW_AND_DECISIONS.md); names unassigned unless team confirms.
+**Current gate:** G1 data foundation. Existing real live multimodal retrieval works on the controlled Page, schema updated; local worker and initial persisted viewer verified; SS-008 versioned storage is the current implementation task. Do not start real AI on live browser fetches. Planning IDs preserve original SS-001–041 where applicable; SS-042+ added for explicit storage, webhooks and scale-first architecture. IDs are not actual GitHub issue numbers. Status as of 2026-12-07, update each PR. DRI roles defined in [workflow](17_WORKFLOW_AND_DECISIONS.md); names unassigned unless team confirms.
 
 ## Completed baseline (G0)
 
@@ -18,16 +18,16 @@
 
 | Task / DRI | Status | Depends | Deliverable and exit criterion |
 |---|---|---|---|
-| SS-002 M1/M2 | PARTIAL — startup preflight coded; live worker smoke pending | 001 | Start one local worker; configure separate deployed worker only after staged smoke; same DB/config, restart/health verified |
-| SS-003 M1 | TODO | 001,002 | Review retention/privacy, enable flag on API+worker in controlled environment; document rollback |
-| SS-004 M2 | TODO | 003 | Enqueue real Page comments, verify DB counts/IDs/text/media metadata; repeat no duplicates; crash/resume |
-| SS-005 M5 | TODO | 004 | Saved viewer/status works after reload, errors/partial visible; no Meta calls on stored read |
-| SS-008 M1/M2 | TODO | 004 | Versioned comments, sync state, parent refs, content fingerprints, distinct counters, scoped keys, outbox and reviewed DDL |
+| SS-002 M1/M2 | VERIFIED locally (startup log, PR #13); hosted deployment pending | 001 | Start one local worker; configure separate deployed worker only after staged smoke; same DB/config, restart/health verified |
+| SS-003 M1 | VERIFIED local activation; full retention review/public release pending | 001,002 | Review retention/privacy, enable flag on API+worker in controlled environment; document rollback |
+| SS-004 M2 | VERIFIED initial local ingestion; repeat job not independently observed, CI replay tested | 003 | Enqueue real Page comments, verify DB counts/IDs/text/media metadata; repeat no duplicates; crash/resume |
+| SS-005 M5 | VERIFIED local saved viewer/reload per user; error-state E2E pending | 004 | Saved viewer/status works after reload, errors/partial visible; no Meta calls on stored read |
+| SS-008 M1/M2 | CODED — CI and live migration/parent field smoke required | 004 | Versioned comments, sync state, parent refs, content fingerprints, distinct counters, scoped keys, outbox and reviewed DDL |
 | SS-009 M5 | TODO | 005,008 | DB-first UI, chronological cursor/filters, bounded list/virtualization; old live viewer diagnostic |
 | SS-010 M1 | TODO | 008 | Authorization/CSRF/retention/revocation/deletion, secrets rotation, backup restore |
 | SS-043 M2 | TODO | 008 | Real profile metadata enrichment cache only if permitted; manual profile URL provenance, unknown IDs not linked |
 
-**Next exact actions:** check live revision read-only, confirm .env correct DB (no secrets shared), privacy gate for consenting testers, flag API and worker, run worker, select post and Save selected comments, verify jobs and real non-demo rows, repeat, demonstrate same scoped author across posts. Record query counts and evidence. Then implement SS-008/009. No change to schema just to run existing ingestion; new schema reviewed for next feature.
+**Next exact actions:** SS-008 migration 0004 must be applied via reviewed direct SQL with API/worker stopped and verified backup before starting new code. Restart, reingest the controlled post and verify version/outbox/counter/parent behavior. SS-009 follows code acceptance. 2026-12-08 Neon showed 1 completed job, 7 real comments (4 text, 1 image, 1 GIF, 1 video), no duplicate groups, 3 attachments, 7 linked authors/permalinks. User confirmed reload; only one job independently observed. CI covers replay, not proof of second live job.
 
 ## G2 — Incremental, media, reliable tasks and scale baseline
 

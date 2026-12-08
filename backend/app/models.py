@@ -170,6 +170,11 @@ class SocialComment(Base):
     comment_text: Mapped[str | None] = mapped_column(Text)
     author_display_name: Mapped[str | None] = mapped_column(Text)  # Meta may omit stable author IDs
     attachment_metadata: Mapped[dict[str, Any] | None] = mapped_column(JSONB(none_as_null=True), nullable=True)
+    first_seen_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    last_seen_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    parent_provider_id: Mapped[str | None] = mapped_column(Text)
+    content_hash: Mapped[str | None] = mapped_column(Text)
+    current_version: Mapped[int] = mapped_column(BigInteger, nullable=False, server_default="0")
     content_type: Mapped[str] = mapped_column(Text, nullable=False, server_default="text")
     language_hint: Mapped[str | None] = mapped_column(Text)
     permalink: Mapped[str | None] = mapped_column(Text)
@@ -203,6 +208,9 @@ class CommentIngestionJob(Base):
     next_cursor: Mapped[str | None] = mapped_column(Text)
     pages_fetched: Mapped[int] = mapped_column(BigInteger, nullable=False, server_default="0")
     comments_fetched: Mapped[int] = mapped_column(BigInteger, nullable=False, server_default="0")
+    comments_new: Mapped[int | None] = mapped_column(BigInteger, server_default="0")
+    comments_changed: Mapped[int | None] = mapped_column(BigInteger, server_default="0")
+    comments_unchanged: Mapped[int | None] = mapped_column(BigInteger, server_default="0")
     attempts: Mapped[int] = mapped_column(BigInteger, nullable=False, server_default="0")
     retry_count: Mapped[int] = mapped_column(Integer, nullable=False, server_default="0")
     available_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, server_default=func.now())
@@ -212,6 +220,47 @@ class CommentIngestionJob(Base):
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, server_default=func.now())
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, server_default=func.now())
     finished_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+
+class PostSyncState(Base):
+    __tablename__ = "post_sync_state"
+    post_id: Mapped[UUID] = mapped_column(PG_UUID(as_uuid=True), primary_key=True)
+    workspace_id: Mapped[UUID] = mapped_column(PG_UUID(as_uuid=True), nullable=False)
+    connection_id: Mapped[UUID] = mapped_column(PG_UUID(as_uuid=True), nullable=False)
+    last_job_id: Mapped[UUID] = mapped_column(PG_UUID(as_uuid=True), nullable=False)
+    status: Mapped[str] = mapped_column(Text, nullable=False)
+    history_cursor: Mapped[str | None] = mapped_column(Text)
+    last_checkpoint_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    last_success_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    last_error: Mapped[str | None] = mapped_column(Text)
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, server_default=func.now())
+
+
+class CommentVersion(Base):
+    __tablename__ = "comment_versions"
+    comment_id: Mapped[UUID] = mapped_column(PG_UUID(as_uuid=True), primary_key=True)
+    version: Mapped[int] = mapped_column(BigInteger, primary_key=True)
+    workspace_id: Mapped[UUID] = mapped_column(PG_UUID(as_uuid=True), nullable=False)
+    connection_id: Mapped[UUID] = mapped_column(PG_UUID(as_uuid=True), nullable=False)
+    post_id: Mapped[UUID] = mapped_column(PG_UUID(as_uuid=True), nullable=False)
+    content_hash: Mapped[str] = mapped_column(Text, nullable=False)
+    snapshot: Mapped[dict[str, Any]] = mapped_column(JSONB, nullable=False)
+    observed_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+
+
+class OutboxEvent(Base):
+    __tablename__ = "outbox_events"
+    id: Mapped[UUID] = mapped_column(PG_UUID(as_uuid=True), primary_key=True, server_default=func.gen_random_uuid())
+    workspace_id: Mapped[UUID] = mapped_column(PG_UUID(as_uuid=True), nullable=False)
+    connection_id: Mapped[UUID] = mapped_column(PG_UUID(as_uuid=True), nullable=False)
+    post_id: Mapped[UUID] = mapped_column(PG_UUID(as_uuid=True), nullable=False)
+    comment_id: Mapped[UUID] = mapped_column(PG_UUID(as_uuid=True), nullable=False)
+    content_version: Mapped[int] = mapped_column(BigInteger, nullable=False)
+    event_type: Mapped[str] = mapped_column(Text, nullable=False)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, server_default=func.now())
+    available_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, server_default=func.now())
+    dispatched_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    attempts: Mapped[int] = mapped_column(Integer, nullable=False, server_default="0")
+
 
 class Scan(Base):
     __tablename__ = "scans"

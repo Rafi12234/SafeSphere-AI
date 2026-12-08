@@ -59,3 +59,5 @@ ID, owner, dependency/status, problem and non-goals, inspected source/commit, AP
 - 2026-12-07: architecture rebaseline at inspected commit `64338e179262e084ed57488dfeea9027a48dc3ba`: database-first, incremental sync, object storage, asynchronous AI model routing, costs and scale gates. Replaced obsolete engineering docs; public legal pages preserved. No application/schema implementation in documentation change.
 
 - 2026-12-08: SS-002 read-only worker preflight, explicit disabled-by-default environment example and readiness tests added; live local/deployed worker activation remains pending. No production schema/flag changes.
+
+- 2026-12-08: local worker and saved comment reload verified; Neon 1 completed job, 7 real comments, 0 duplicate groups. SS-008 code and additive 0004 DDL, versions, scoped outbox and sync state; runtime migration and parent capability test pending. No production writes in this PR.
