@@ -16,7 +16,7 @@ from app import ingestion, ingestion_worker
 from app.config import get_settings
 from app.db import get_engine
 from app.main import app
-from app.models import CommentIngestionJob, SocialAuthor, SocialComment, SocialConnection, SocialPost
+from app.models import CommentIngestionJob, SocialAuthor, SocialComment, SocialConnection, SocialPost, CommentVersion, OutboxEvent, PostSyncState
 from app.posts_service import decrypt_page_token
 from app.facebook_service import encrypt_page_token
 
@@ -104,7 +104,7 @@ def test_queue_resumption_deduplication_and_isolation(monkeypatch):
              "author_name": None, "author_provider_id": None, "content_type": "image",
              "attachment": {"media_type": "image", "provider_type": "photo",
                             "preview_url": "https://scontent.fbcdn.net/test.jpg"},
-             "permalink": "https://www.facebook.com/posts/9?comment_id=3"},
+             "permalink": "https://www.facebook.com/posts/9?comment_id=3", "parent_provider_id": "c1"},
         ], "next_cursor": None}
 
     monkeypatch.setattr(ingestion_worker, "fetch_comment_batch", fake_fetch)
@@ -126,6 +126,7 @@ def test_queue_resumption_deduplication_and_isolation(monkeypatch):
     assert done["status"] == "completed"
     assert done["pages_fetched"] == 2
     assert done["comments_fetched"] == 4
+    assert (done["comments_new"], done["comments_changed"], done["comments_unchanged"]) == (3, 1, 0)
     assert calls == [None, "cursor-2"]
 
     with Session(get_engine()) as db:
@@ -137,6 +138,12 @@ def test_queue_resumption_deduplication_and_isolation(monkeypatch):
         assert len(rows) == 3  # c1 upserted; not duplicated
         by_provider = {row.provider_comment_id: row for row in rows}
         assert by_provider["c1"].comment_text == "Updated comment"
+        assert by_provider["c1"].current_version == 2
+        assert by_provider["c3"].parent_comment_id == by_provider["c1"].id
+        assert len(db.scalars(select(CommentVersion).where(CommentVersion.post_id == post_id)).all()) == 4
+        assert len(db.scalars(select(OutboxEvent).where(OutboxEvent.post_id == post_id)).all()) == 4
+        sync = db.get(PostSyncState, post_id)
+        assert sync.status == "completed" and sync.last_success_at is not None and sync.history_cursor is None
         assert by_provider["c2"].author_display_name == "Anonymous"
         assert by_provider["c2"].author_id is None  # No invented author identity
         assert by_provider["c3"].content_type == "image"
@@ -209,3 +216,50 @@ def test_worker_readiness_on_disposable_postgres():
     ingestion_worker.check_worker_ready(worker_engine, settings)
     with Session(worker_engine) as db:
         assert len(db.scalars(select(CommentIngestionJob.id)).all()) == before
+
+
+def test_version_replay_signed_url_change_and_rollback(monkeypatch):
+    settings = get_settings().model_copy(update={
+        "comment_ingestion_enabled": True,
+        "facebook_token_encryption_key": Fernet.generate_key().decode("ascii"),
+    })
+    monkeypatch.setattr(ingestion, "get_settings", lambda: settings)
+    client, workspace = account()
+    _, post_id = fixture_page(workspace, settings)
+    body = {"post_ids": [str(post_id)]}
+    from datetime import datetime, timezone
+    from app.comment_versions import persist_page
+    media = {"provider_type": "photo", "media_type": "image",
+             "source_url": "https://a.fbcdn.net/photo.jpg?oh=old"}
+    first = {"id": "same", "message": "", "attachment": media}
+    child = {"id": "child", "message": "reply", "parent_provider_id": "later"}
+    result = client.post("/ingestion/jobs", json=body, headers={"Origin": ORIGIN})
+    job_id = UUID(result.json()["jobs"][0]["id"])
+    engine = get_engine()
+    monkeypatch.setattr(ingestion_worker, "fetch_comment_batch",
+                        lambda *args: {"comments": [first, child], "next_cursor": None})
+    assert ingestion_worker.process_one_page(engine, settings)
+    second = {**first, "attachment": {**media, "source_url": "https://b.fbcdn.net/photo.jpg?oh=new"}}
+    with Session(engine) as db:
+        job = db.get(CommentIngestionJob, job_id)
+        counts = persist_page(db, job, [second, {"id": "later", "message": "parent"}], datetime.now(timezone.utc))
+        assert (counts.new, counts.changed, counts.unchanged) == (1, 0, 1)
+        db.rollback()
+    with Session(engine) as db:
+        assert len(db.scalars(select(CommentVersion).where(CommentVersion.post_id == post_id)).all()) == 2
+        assert len(db.scalars(select(OutboxEvent).where(OutboxEvent.post_id == post_id)).all()) == 2
+        rows = db.scalars(select(SocialComment).where(SocialComment.post_id == post_id)).all()
+        assert len(rows) == 2
+    replay = client.post("/ingestion/jobs", json=body, headers={"Origin": ORIGIN})
+    monkeypatch.setattr(ingestion_worker, "fetch_comment_batch",
+                        lambda *args: {"comments": [second, child, {"id": "later", "message": "parent"}], "next_cursor": None})
+    assert ingestion_worker.process_one_page(engine, settings)
+    job = client.get("/ingestion/jobs/" + replay.json()["jobs"][0]["id"]).json()
+    assert (job["comments_new"], job["comments_changed"], job["comments_unchanged"]) == (1, 0, 2)
+    with Session(engine) as db:
+        rows = {r.provider_comment_id: r for r in db.scalars(select(SocialComment).where(SocialComment.post_id == post_id))}
+        assert rows["same"].current_version == 1
+        assert rows["same"].attachment_metadata["source_url"].endswith("oh=new")
+        assert rows["child"].parent_comment_id == rows["later"].id
+        assert len(db.scalars(select(OutboxEvent).where(OutboxEvent.post_id == post_id)).all()) == 3
+    client.close()

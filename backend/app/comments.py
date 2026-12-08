@@ -139,10 +139,16 @@ def _comment_record(value: object) -> dict | None:
     created = value.get("created_time")
     message = value.get("message")
     attachment = _attachment_record(value.get("attachment"))
+    parent = value.get("parent")
+    parent_id = parent.get("id") if isinstance(parent, dict) else None
     has_text = isinstance(message, str) and bool(message.strip())
     content_type = ("mixed" if has_text else attachment["media_type"]) if attachment else ("text" if has_text else "unknown")
     return {
         "id": ident,
+        "message_present": "message" in value,
+        "attachment_present": "attachment" in value and (value.get("attachment") is None or attachment is not None),
+        "parent_present": "parent" in value and (parent is None or isinstance(parent_id, str)),
+        "parent_provider_id": parent_id if isinstance(parent_id, str) and 0 < len(parent_id) <= 128 else None,
         "content_type": content_type,
         "attachment": attachment,
         "permalink": _safe_url(value.get("permalink_url"), _FACEBOOK),
@@ -167,6 +173,9 @@ def fetch_comment_batch(
     params: dict[str, str | int] = {
         "fields": COMMENT_FIELDS, "limit": COMMENTS_PER_PAGE, "filter": "stream",
     }
+    # Optional until the Page token/Graph version is verified to support it.
+    if getattr(settings, "facebook_comment_parent_field_enabled", False):
+        params["fields"] = COMMENT_FIELDS + ",parent{id}"
     if after is not None:
         params["after"] = after
     data = graph_get(client, settings, f"{post_id}/comments", token, params=params)

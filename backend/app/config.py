@@ -21,6 +21,7 @@ class Settings(BaseSettings):
     facebook_redirect_uri: str = "http://localhost:3000/api/facebook/callback"
     facebook_graph_version: str = "v27.0"
     facebook_token_encryption_key: str = ""
+    facebook_comment_parent_field_enabled: bool = False  # Opt-in after Graph field smoke test.
     facebook_mock: bool = False  # Enables a separately labeled fixture-only connection.
     comment_ingestion_enabled: bool = False  # Must be explicitly enabled after DB migration/privacy updates.
 
