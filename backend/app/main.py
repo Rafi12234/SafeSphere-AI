@@ -28,6 +28,12 @@ async def origin_check(request: Request, call_next):
         except HTTPException:
             return JSONResponse(status_code=403, content={"detail": "Invalid request origin"})
     response = await call_next(request)
+    # The session endpoint is authoritative, not cookie presence. Clear a
+    # rejected cookie, including pre-SS-010 tokens and revoked sessions.
+    if request.url.path == "/auth/me" and response.status_code == 401:
+        settings = get_settings()
+        response.delete_cookie(settings.cookie_name, path="/", samesite="lax",
+                               secure=settings.cookie_secure, httponly=True)
     response.headers["Cache-Control"] = "no-store, private"
     response.headers["Referrer-Policy"] = "no-referrer"
     response.headers["X-Content-Type-Options"] = "nosniff"

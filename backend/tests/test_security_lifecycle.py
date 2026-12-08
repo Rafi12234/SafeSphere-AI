@@ -32,7 +32,9 @@ def test_cookie_revoked_after_logout_and_origin_required():
     assert client.get("/auth/me").status_code == 200
     assert client.post("/auth/logout", headers=HEADERS).status_code == 200
     client.cookies.set(get_settings().cookie_name, cookie)
-    assert client.get("/auth/me").status_code == 401
+    rejected = client.get("/auth/me")
+    assert rejected.status_code == 401
+    assert "Max-Age=0" in rejected.headers["set-cookie"]
     client.close()
 
 def test_retention_and_deletion_request_are_scoped_and_cancel_work(monkeypatch):
@@ -84,3 +86,24 @@ def test_retention_and_deletion_request_are_scoped_and_cancel_work(monkeypatch):
     assert client.post(complete,headers=HEADERS,json={"password":PASSWORD,"confirmation":"DELETE LOCAL PAGE DATA"}).status_code == 200
     client.close()
     outsider.close()
+
+
+def test_legacy_cookie_is_cleared_and_login_recovers():
+    from datetime import datetime, timedelta, timezone
+    import jwt
+    client, _ = account()
+    me = client.get("/auth/me").json()
+    settings = get_settings()
+    now = datetime.now(timezone.utc)
+    # Validly signed legacy cookie without a server-side session identifier.
+    old = jwt.encode({"sub": me["id"], "iat": now, "exp": now+timedelta(hours=1),
+                      "iss": "safesphere-ai"}, settings.jwt_secret, algorithm="HS256")
+    client.cookies.clear()
+    client.cookies.set(settings.cookie_name, old, domain="localhost.local", path="/")
+    rejected = client.get("/auth/me")
+    assert rejected.status_code == 401
+    assert "Max-Age=0" in rejected.headers["set-cookie"]
+    login = client.post("/auth/login", headers=HEADERS, json={"email":me["email"],"password":PASSWORD})
+    assert login.status_code == 200, login.text
+    assert client.get("/auth/me").status_code == 200
+    client.close()

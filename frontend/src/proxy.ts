@@ -1,29 +1,9 @@
 import { NextResponse, type NextRequest } from "next/server";
+import { loginRedirect } from "./lib/sessionRouting";
 
 export function proxy(request: NextRequest) {
-  const hasSession = request.cookies.has("safesphere_session");
-  const { pathname } = request.nextUrl;
-
-  const isAuthRoute = pathname.startsWith("/login") || pathname.startsWith("/register");
-  const isProtectedRoute =
-    pathname.startsWith("/dashboard") ||
-    pathname.startsWith("/posts") ||
-    pathname.startsWith("/scans") ||
-    pathname.startsWith("/cases") ||
-    pathname.startsWith("/reports") ||
-    pathname.startsWith("/settings");
-
-  if (hasSession && isAuthRoute) {
-    return NextResponse.redirect(new URL("/dashboard", request.url));
-  }
-
-  if (!hasSession && isProtectedRoute) {
-    const loginUrl = new URL("/login", request.url);
-    loginUrl.searchParams.set("from", pathname);
-    return NextResponse.redirect(loginUrl);
-  }
-
-  return NextResponse.next();
+  const target = loginRedirect(request.nextUrl.pathname, request.cookies.has("safesphere_session"));
+  return target ? NextResponse.redirect(new URL(target, request.url)) : NextResponse.next();
 }
 
 export const config = {
@@ -34,7 +14,5 @@ export const config = {
     "/cases/:path*",
     "/reports/:path*",
     "/settings/:path*",
-    "/login",
-    "/register",
   ],
 };

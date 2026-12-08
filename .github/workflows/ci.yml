@@ -71,6 +71,6 @@ jobs:
       - name: Install locked dependencies
         run: npm ci
       - name: Test bounded stored-comment navigation
-        run: node --experimental-strip-types --test tests/stored-comment-paging.test.mjs
+        run: node --experimental-strip-types --test tests/*.test.mjs
       - name: Build Next.js
         run: npm run build
