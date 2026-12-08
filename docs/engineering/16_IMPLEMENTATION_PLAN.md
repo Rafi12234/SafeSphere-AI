@@ -1,6 +1,6 @@
 # 16 — A–Z implementation plan and living status board
 
-**Current gate:** G2 incremental synchronization and scalable storage. Existing real live multimodal retrieval works on the controlled Page, schema updated; local worker and initial persisted viewer verified; SS-008 versioned storage is the current implementation task. Do not start real AI on live browser fetches. Planning IDs preserve original SS-001–041 where applicable; SS-042+ added for explicit storage, webhooks and scale-first architecture. IDs are not actual GitHub issue numbers. Status as of 2026-12-07, update each PR. DRI roles defined in [workflow](17_WORKFLOW_AND_DECISIONS.md); names unassigned unless team confirms.
+**Current gate:** G2. G1 code complete and live ingestion/versioning verified in limited prototype; operational/permission checks remain. Owner accepted [one-click sequential batch design](18_UNIFIED_BATCH_WORKFLOW.md) on 2026-12-08. Baseline main `8b9c71ed1a23676fbccd503e94e369f059afefe0`; live Neon 0009. Preserve task IDs (not GitHub issue numbers); SS-050/051 are new explicit tasks. Status = actual implementation, not architecture promises. Update on each PR. DRI role definitions in [workflow](17_WORKFLOW_AND_DECISIONS.md).
 
 ## Completed baseline (G0)
 
@@ -11,53 +11,55 @@
 | BASE-03 | VERIFIED limited | Image/GIF rendering and video retrieval/playback per user; PR #9/#10/#11 merged, CI passed |
 | BASE-04 | CODED/TESTED | Durable queue/worker, scoped upserts, stored API, optional feature flag |
 | BASE-05 | DEMO | Scan simulation and placeholder cases/reports; not real intelligence |
-| SS-001 | VERIFIED | Production Neon 0003 via direct SQL, backup + unchanged counts; no live ingestion verification |
+| SS-001 | VERIFIED | Neon 0001–0009 applied via direct reviewed SQL, backup branches; see current state |
 | BASE-06 | PARTIAL | CI setup, Vercel/Render deployment architecture; latest runtime/deploy status recheck |
 
-## G1 — Persistent database-first core (immediate)
+## G1 — Persistent database-first core (code complete; operational signoff pending)
 
 | Task / DRI | Status | Depends | Deliverable and exit criterion |
 |---|---|---|---|
 | SS-002 M1/M2 | VERIFIED locally (startup log, PR #13); hosted deployment pending | 001 | Start one local worker; configure separate deployed worker only after staged smoke; same DB/config, restart/health verified |
 | SS-003 M1 | VERIFIED local activation; full retention review/public release pending | 001,002 | Review retention/privacy, enable flag on API+worker in controlled environment; document rollback |
-| SS-004 M2 | VERIFIED initial local ingestion; repeat job not independently observed, CI replay tested | 003 | Enqueue real Page comments, verify DB counts/IDs/text/media metadata; repeat no duplicates; crash/resume |
-| SS-005 M5 | VERIFIED local saved viewer/reload per user; error-state E2E pending | 004 | Saved viewer/status works after reload, errors/partial visible; no Meta calls on stored read |
-| SS-008 M1/M2 | CODED — CI and live migration/parent field smoke required | 004 | Versioned comments, sync state, parent refs, content fingerprints, distinct counters, scoped keys, outbox and reviewed DDL |
-| SS-009 M5 | CODED — CI and live 0004/0005 migration + browser smoke pending | 005,008 | DB-first UI, chronological cursor/filters, bounded list/virtualization; old live viewer diagnostic |
-| SS-010 M1 | CODED — session revocation, origin enforcement, cancellation, retention/deletion request; purge and operational checks pending | 008 | Authorization/CSRF/retention/revocation/deletion, secrets rotation, backup restore |
-| SS-043 M2 | CODED — scoped opt-in avatar cache and manual URL provenance; live permission test pending | 008 | Real profile metadata enrichment cache only if permitted; manual profile URL provenance, unknown IDs not linked |
+| SS-004 M2 | VERIFIED limited — 6 completed jobs, zero duplicates; crash/resume CI only | 003 | Enqueue real Page comments, verify DB counts/IDs/text/media metadata; repeat no duplicates; crash/resume |
+| SS-005 M5 | VERIFIED local saved viewer/reload; error-state E2E pending | 004 | Saved viewer/status works after reload, errors/partial visible; no Meta calls on stored read |
+| SS-008 M1/M2 | CODED/TESTED #14; live 8/8 versioned, 9 versions/outbox; parent field smoke pending | 004 | Versioned comments, sync state, parent refs, content fingerprints, distinct counters, scoped keys, outbox and reviewed DDL |
+| SS-009 M5 | CODED/TESTED #15; live schema and saved viewer; unified UI is SS-051/018 | 005,008 | DB-first UI, chronological cursor/filters, bounded list/virtualization; old live viewer diagnostic |
+| SS-010 M1 | CODED/TESTED #16/#19; login fixed and user verified; owner purge CI, retention/restore/rotation pending | 008 | Authorization/CSRF/retention/revocation/deletion, secrets rotation, backup restore |
+| SS-043 M2 | CODED/TESTED #17; 0007 applied; live permission/cache test pending | 008 | Real profile metadata enrichment cache only if permitted; manual profile URL provenance, unknown IDs not linked |
 
-**Next exact actions:** SS-008 migration 0004 must be applied via reviewed direct SQL with API/worker stopped and verified backup before starting new code. Restart, reingest the controlled post and verify version/outbox/counter/parent behavior. SS-009 follows code acceptance. 2026-12-08 Neon showed 1 completed job, 7 real comments (4 text, 1 image, 1 GIF, 1 video), no duplicate groups, 3 attachments, 7 linked authors/permalinks. User confirmed reload; only one job independently observed. CI covers replay, not proof of second live job.
+**Evidence 2026-12-08:** Neon 0009, 31 tables, 38 comments (8 real, all versioned), 9 versions, 9 outbox events, 6 completed jobs (3 history, 3 window), 0 duplicate groups, 2 rate buckets, 1 enabled schedule. Window observations: 1 new, 1 changed, 22 unchanged. Actual hourly trigger not independently proven. Local session redirect hotfix confirmed by user. No model inference or stored binary media. See [02](02_CURRENT_STATE.md) for remaining verification.
 
 ## G2 — Incremental, media, reliable tasks and scale baseline
 
 | Task / DRI | Status | Depends | Deliverable and exit |
 |---|---|---|---|
-| SS-006 M2/M1 | CODED — shared Graph gateway, cooldown and pacing; coordinated live activation pending | 004 | Central Graph gateway usage headers, shared app/Page budget, fair scheduling, cooldown, bounded retry |
-| SS-007 M2 | CODED — bounded reconciliation and opt-in scheduler; verified webhook changes pending | 006,008 | Scheduler/delta strategy, new/edit/remove/unknown, stale-event reconciliation and cursor recovery |
-| SS-042 M2/M1 | TODO | 006,008 | Verified Page webhook challenge/signature, durable inbox dedup, event replay, pages_manage_metadata test; fallback scheduler if blocked |
+| SS-006 M2/M1 | CODED/TESTED #18; live 2 budget buckets; weighted fairness/load pending | 004 | Central Graph gateway usage headers, shared app/Page budget, fair scheduling, cooldown, bounded retry |
+| SS-007 M2 | CODED/TESTED #20; live 3 completed windows, new/edit observed; automatic trigger/event coverage pending | 006,008 | Internal bounded reconciliation/scheduler, cursor recovery; no removal inferred; authoritative events SS-042 |
+| SS-042 M2/M1 | TODO | 006,008 | Verified Page webhook challenge/signature, durable inbox dedup, bounded fresh-event hydration lane, event ordering/removal/replay, pages_manage_metadata test; internal fallback if blocked |
 | SS-044 M1/M2 | TODO | 008,010 | S3-compatible private storage adapter, schema asset/occurrence/derivatives, validated download/size/hash/TTL, cleanup |
 | SS-045 M2/M5 | TODO | 044 | Stored media playback from own object storage, thumbnails, GIF/video source availability, no repeat Meta fetch |
 | SS-046 M1/M3 | TODO | 008 | Transactional outbox dispatcher, bounded separate job pools, lease fences and retry/dead-letter |
-| SS-011 M2/M1 | TODO | 006–010,042,044,046 | Fault injection, throttling, tenant isolation, crash/replay, baseline load |
-| SS-047 M1/M5 | TODO | 009,011 | 100K/500K/1M synthetic DB/ingest benchmark, fix query plans, record environment, no real Meta load |
-| SS-048 M5/M1 | TODO | 008,009 | Precomputed post counters, progress/poll/SSE, unique/processed distinction and coverage reconciliation |
+| SS-050 M1/M2/M3 | TODO — new | 007,042,044,046 | Durable run/batch/member/stage schema; mocked modality stages, sequential historical barrier, fresh lane, retry/recovery/stale-version fencing and pause/stop; 5,302/54 fixture |
+| SS-048 M5/M1 | TODO | 008,009,050 | Precomputed unique-current/run/batch outcomes, progress/poll/SSE, coverage and reported vs observed totals |
+| SS-051 M5 | TODO — new | 009,048,050 | Simplify normal UI, move technical controls to diagnostics, single truthful preparation flow/progress; real Start Analysis only after SS-017/018 |
+| SS-011 M2/M1 | TODO | 006–010,042,044,046,050,051 | Fault injection, throttling, tenant isolation, crash/replay, barrier/UX, baseline load |
+| SS-047 M1/M5 | TODO | 009,011 | 100K/500K/1M synthetic DB/ingest/ mock-stage benchmark, fix query plans, record environment, no real Meta load |
 
 ## G3 — AI engine A1/A2/A3
 
 | Task / DRI | Status | Depends | Deliverable and exit |
 |---|---|---|---|
-| SS-012 M1/M3 | TODO | 008,046 | AI jobs/results version keys, model registry, structured outputs, queue/priority and reuse contract |
+| SS-012 M1/M3 | TODO | 008,046,050 | Real AI jobs/results version keys, model registry, structured outputs, extend existing batch stage contract, current-version projection and reuse |
 | SS-013 M1 | TODO | 012 | Actual unit/cost ledger, current pricing snapshots, atomic reservations, 30% markup, budget tests |
 | SS-014 M3 | TODO | 012 | A1 multilingual taxonomy/preprocessing/context and output schema |
 | SS-015 M3 | TODO | 014 | Labeled evaluation corpus, benchmark candidate models, precision/recall/FPR, calibration, prompt injection |
 | SS-016 M3 | TODO | 013–015 | Real A1 efficient model, microbatch/Batch adapter, live vs historical, idempotent per-comment result, escalation |
 | SS-019 M3/M2 | TODO | 044,046,012,013,015 | Real A2 image OCR+vision, GIF timed frames, video frames/audio/OCR/transcript and fusion; partial coverage, caching |
-| SS-017 M1/M3 | TODO | 016,019 | Real scan orchestration from stored versions, async progress and cost; no fictional result in real scan |
-| SS-018 M5 | TODO | 017,048 | Real scan/history/dashboard, filters and cost estimate; clearly separate demo |
+| SS-017 M1/M3 | TODO | 013,016,019,050,051 | Integrate real one-click Start Analysis with sequential 100-record historical barrier and parallel modality pools; automatic bounded monitoring, budgets, latest-version fencing; no fictional results |
+| SS-018 M5 | TODO | 017,048,051 | Real one-click analysis/results UI, simple progress, Pause/Resume/Stop monitoring, current edited result, cost/coverage, separate demo |
 | SS-020 M3/M4 | TODO | 016,019 | A3 incremental scoped grouping, review state and evidence links, no name-only inference |
 | SS-021 M5 | TODO | 018,020 | Real finding/incident/media review UI, corrections and safe disclosure |
-| SS-049 M3/M1 | TODO | 016,019 | AI throughput and unit-cost benchmark via mocks and approved real sample, batch quality test; 1M budget scenario |
+| SS-049 M3/M1 | TODO | 016,019,017 | AI throughput and unit-cost benchmark via mocks and approved real sample, sequential barrier bottleneck and batch quality; 1M budget scenario |
 
 ## G4 — Evidence, Bangladesh RAG and reports
 
@@ -98,14 +100,11 @@
 
 Parallel research/eval possible before runtime gates; do not enable model calls before storage, cost, privacy and job safeguards. No public rollout before SS-040. Manual export sufficient where official submission unavailable. Architecture design complete as planning, execution not complete. Each PR must include task ID, changed files, schema/API/security/cost impacts, tests, rollout/rollback and status evidence. Update this board and change log in workflow doc. A task is not VERIFIED until relevant runtime evidence exists, not merely CI. Owner may reprioritize with recorded ADR.
 
-2026-12-08 SS-009 adds per-selected-post DB status and filter-bound chronological cursors, 50-row browser pages, explicit history refresh, diagnostic-only live viewer. CI covers no-provider DB reads, scope/revocation, ties/NULL dates, invalid cursors and bounded navigation. After merging, live DB must apply 0004 then 0005 with processes stopped; confirm browser smoke before G2.
+## Revised execution order and next actions
 
-SS-010 adds 0006 session revocation and lifecycle request schema. Existing sessions must sign in again. Retention is owner-selected review policy, not automatic expiry enforcement; request disconnects/cancels work and records pending review, never claims physical deletion. Credential rotation, restore drill and approved deletion processing remain operational gates. Live Neon 0004/0005 applied and verified: 27 tables, 37 comments (7 real), no active jobs or duplicates. Existing versions still 0 at check; SS-008/009 live smoke remains outstanding.
+1. SS-042 verified event inbox/fresh hydration, SS-044/045 permanent media and playback, SS-046 dispatcher/pools.
+2. SS-050 durable sequential per-post batch barrier and mocked modality stages; SS-048 accurate counters; SS-051 simplified normal interface (no false AI labels). SS-011/047 fault/scale validation.
+3. SS-012–016/019 real model contracts, cost/permissions/eval and A1/A2; SS-017/018 connect real one-click analysis and monitoring; SS-020/021 A3/review; SS-049 throughput. G4–G6 unchanged in scope.
+4. Finish outstanding live and operational gates (author/parent permissions, actual schedule due trigger, rotation, restore, retention review), never infer external approval or AI readiness from CI. The current enabled test schedule is not changed in docs PR; target monitoring is run-owned, not normal-user schedule management.
 
-SS-010 also implements explicit owner/password-confirmed local purge for disconnected prototype Pages after review, refusing evidence/object/analysis dependencies. No actual production deletion, backup purge or external deletion occurred.
-
-SS-010 merged PR #16 and 0006 applied directly to Neon (29 tables, 37 comments incl 7 real preserved). SS-043 adds 0007, on-demand Page-scoped avatar metadata behind disabled-by-default feature flag, 24h success/denial cache and 15min retry cooldown, user-supplied URL provenance without matching inferred identity. No automatic enrichment or bulk scraping. G1 code implementation complete when CI passes; live 0004+ browser refresh/version smoke, permitted author lookup, security runtime/retention/restore/rotation gates still pending. G2 gateway development may proceed without enabling public or unreviewed provider features.
-
-G2 begins with SS-006 0008 shared app/Page pacing and usage cooldown. Live 0007 applied (37 comments/6 authors preserved, no enrichment performed). Gateway is off until API+worker set META_GATEWAY_ENABLED=true together; default local spacing 250ms app/1000ms Page, not Meta quota. CI verifies no network call on denial, header parsing and cross-Page budget, monotonic cooldown, retry deferral. One-page queue fairness remains baseline; weighted scheduling, full BUC mapping, exact quota and load validation remain pending.
-
-SS-007 0009 adds bounded provider-order windows, explicit coverage and per-post schedules, once-only continuation recovery; no since or newest-first assumption. User confirmed session hotfix; Neon 0008 showed 7/7 versioned comments, 2 gateway buckets and 1 active session, no unfinished jobs. Live 0009 activation/smoke pending. Actual remote deletion and event ordering need SS-042; absence never marks deleted. No automatic schedules enabled. G1 operational restore/retention and provider author/parent smoke still pending.
+G2 progress: 2 existing tasks implemented (#18/#20); 9 remaining including new SS-050/051. G1 all eight tasks code implemented; full operational signoff pending. No code, schema or runtime configuration change in documentation revision. 

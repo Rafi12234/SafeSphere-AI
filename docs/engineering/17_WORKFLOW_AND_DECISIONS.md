@@ -31,9 +31,10 @@ ID, owner, dependency/status, problem and non-goals, inspected source/commit, AP
 | D07 | Scope identity to authorized Page/workspace; no missing-ID reconstruction |
 | D08 | A4 source-grounded evidence/PDF and A5 draft/review; manual export default, no unapproved delivery |
 | D09 | Actual eligible provider cost +30% markup; model prices versioned, budget before call |
-| D10 | Owner applies reviewed production SQL directly; keep equivalent versioned migration for clean CI, no auto schema |
+| D10 | Apply reviewed production SQL directly in Neon via authorized operator with backup/guards; owner need not execute migration commands; keep equivalent versioned migration for clean CI, no auto schema |
 | D11 | 500K–1M per post target; synthetic benchmarks, not claims |
 | D12 | Single handbook docs/engineering, preserve public legal URLs; old engineering docs recoverable from Git history |
+| D13 | Accepted 2026-12-08: one-click Start Analysis, one historical Meta page up to 100 records per post, concurrent text/image/GIF/video lanes, durable terminal barrier before next historical fetch; separately bounded fresh event lane, current-version fencing, internal scheduler/diagnostics. Supersedes prior unrestricted ingestion-ahead and manual normal-user sync proposals. [Contract](18_UNIFIED_BATCH_WORKFLOW.md) |
 
 ## Open decisions and risks
 
@@ -73,3 +74,5 @@ ID, owner, dependency/status, problem and non-goals, inspected source/commit, AP
 - 2026-12-08: fixed SS-010 legacy/expired-cookie redirect regression. Login/register always accessible; protected routes retain missing-cookie gate; backend clears rejected /auth/me cookie; client performs one 401 redirect and no unauthorized retry; successful login clears cached workspace data and navigates once. Added routing regression and legacy-cookie login recovery tests. No schema change.
 
 - 2026-12-08: SS-007 0009 bounded reconciliation windows, coverage, per-post scheduler and once-only cursor restart. Live gateway/version initialization verified by aggregate Neon read; no actual remote deletion inferred. No production schedule enabled; apply reviewed SQL after CI.
+
+- 2026-12-08: owner revised product UX to one click with sequential historical batches and parallel modality pipelines. Re-reviewed all 18 engineering files and root guidance/legal pages; canonical 18_UNIFIED_BATCH_WORKFLOW.md and D13; new SS-050/051, dependencies/status updated. Live Neon read-only 0009, 31 tables, 38 comments/8 real all versioned, 9 versions/outbox, 6 completed jobs incl 3 windows, 0 duplicate groups, 1 enabled schedule, 2 gateway buckets. Window observations new=1 changed=1 unchanged=22. Scheduled-trigger proof still pending; no code/DB/Meta/config or legal page changes. Existing infrastructure kept; real AI/one-click UI not implemented yet. No reordering of historical fetch beyond accepted barrier without owner decision.
