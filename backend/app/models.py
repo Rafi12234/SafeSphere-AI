@@ -222,6 +222,10 @@ class CommentIngestionJob(Base):
     created_by: Mapped[UUID | None] = mapped_column(PG_UUID(as_uuid=True), ForeignKey("users.id", ondelete="SET NULL"))
     status: Mapped[str] = mapped_column(Text, nullable=False, server_default="pending")
     next_cursor: Mapped[str | None] = mapped_column(Text)
+    sync_mode: Mapped[str] = mapped_column(Text, nullable=False, server_default="history")
+    page_budget: Mapped[int | None] = mapped_column(Integer)
+    cursor_restarts: Mapped[int] = mapped_column(Integer, nullable=False, server_default="0")
+    coverage: Mapped[str | None] = mapped_column(Text)
     pages_fetched: Mapped[int] = mapped_column(BigInteger, nullable=False, server_default="0")
     comments_fetched: Mapped[int] = mapped_column(BigInteger, nullable=False, server_default="0")
     comments_new: Mapped[int | None] = mapped_column(BigInteger, server_default="0")
@@ -247,7 +251,20 @@ class PostSyncState(Base):
     history_cursor: Mapped[str | None] = mapped_column(Text)
     last_checkpoint_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     last_success_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    last_window_success_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     last_error: Mapped[str | None] = mapped_column(Text)
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, server_default=func.now())
+
+
+class PostSyncSchedule(Base):
+    __tablename__ = "post_sync_schedules"
+    post_id: Mapped[UUID] = mapped_column(PG_UUID(as_uuid=True), primary_key=True)
+    workspace_id: Mapped[UUID] = mapped_column(PG_UUID(as_uuid=True), nullable=False)
+    connection_id: Mapped[UUID] = mapped_column(PG_UUID(as_uuid=True), nullable=False)
+    enabled: Mapped[bool] = mapped_column(Boolean, nullable=False, server_default="false")
+    interval_minutes: Mapped[int] = mapped_column(Integer, nullable=False)
+    page_budget: Mapped[int] = mapped_column(Integer, nullable=False)
+    next_due_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, server_default=func.now())
 
 

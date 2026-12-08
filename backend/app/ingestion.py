@@ -4,7 +4,7 @@ API requests enqueue work and return immediately; only the separately deployed
 worker calls Meta repeatedly. GET comments uses chronological keyset pagination, never
 OFFSET or an unbounded query. Existing fictional scan endpoints remain separate.
 """
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from typing import Annotated, Literal
 import base64
 import binascii
@@ -19,10 +19,11 @@ from sqlalchemy.orm import Session
 from .config import get_settings
 from .authors import author_view
 from .comment_versions import sync_state
+from .reconciliation import has_history, schedule_json, scheduler_ready
 from .comments import attachment_for_view
 from .db import get_db
 from .facebook import _require_origin, _workspace_context
-from .models import AuditLog, CommentIngestionJob, SocialComment, SocialPost, Workspace, PostSyncState, SocialAuthor
+from .models import AuditLog, CommentIngestionJob, SocialComment, SocialPost, Workspace, PostSyncState, SocialAuthor, PostSyncSchedule
 from .posts import _selected_connection
 
 router = APIRouter(prefix="/ingestion", tags=["comment-ingestion"])
@@ -32,6 +33,14 @@ ACTIVE_STATUSES = ("pending", "running", "retry")
 
 class EnqueueInput(BaseModel):
     post_ids: list[UUID] = Field(min_length=1, max_length=25)
+    mode: Literal["history", "window"] = "history"
+    page_budget: int = Field(default=3, ge=1, le=10)
+
+
+class ScheduleInput(BaseModel):
+    enabled: bool
+    interval_minutes: int = Field(default=60, ge=15, le=1440)
+    page_budget: int = Field(default=3, ge=1, le=10)
 
 
 def _job_json(job: CommentIngestionJob) -> dict:
@@ -39,6 +48,10 @@ def _job_json(job: CommentIngestionJob) -> dict:
         "id": str(job.id),
         "post_id": str(job.post_id),
         "status": job.status,
+        "sync_mode": job.sync_mode,
+        "page_budget": job.page_budget,
+        "coverage": job.coverage,
+        "cursor_restarts": job.cursor_restarts,
         "pages_fetched": job.pages_fetched,
         "comments_fetched": job.comments_fetched,
         "comments_new": job.comments_new,
@@ -78,6 +91,11 @@ def enqueue_comment_ingestion(payload: EnqueueInput, request: Request, db: Sessi
     if len(posts) != len(payload.post_ids):
         raise HTTPException(404, "Some selected posts are unavailable in this workspace")
 
+    if payload.mode == "window":
+        if not settings.meta_gateway_enabled:
+            raise HTTPException(409, "Enable the shared Meta gateway before bounded refresh")
+        if any(not has_history(db, post.id, workspace_id, connection.id) for post in posts):
+            raise HTTPException(409, "Complete initial history before requesting a bounded refresh")
     existing = db.scalars(select(CommentIngestionJob).where(
         CommentIngestionJob.workspace_id == workspace_id,
         CommentIngestionJob.post_id.in_(payload.post_ids),
@@ -95,6 +113,8 @@ def enqueue_comment_ingestion(payload: EnqueueInput, request: Request, db: Sessi
                 post_id=post.id,
                 created_by=user_id,
                 status="pending",
+                sync_mode=payload.mode,
+                page_budget=payload.page_budget if payload.mode == "window" else None,
             )
             db.add(job)
             created.append(job)
@@ -167,6 +187,36 @@ def _iso(stamp):
     return stamp.isoformat() if stamp is not None else None
 
 
+@router.put("/posts/{post_id}/schedule")
+def configure_schedule(post_id: UUID, payload: ScheduleInput, request: Request, db: SessionDep):
+    settings = get_settings()
+    user_id, workspace_id = _workspace_context(request, db, manage=True)
+    db.scalar(select(Workspace).where(Workspace.id == workspace_id).with_for_update())
+    connection, _ = _authorized_posts(db, workspace_id, [post_id])
+    if payload.enabled:
+        if not scheduler_ready(settings):
+            raise HTTPException(409, "Enable ingestion, shared Meta gateway and scheduler first")
+        if "pages_read_user_content" not in (connection.granted_scopes or []):
+            raise HTTPException(403, "Verified comment-read permission required")
+        if not has_history(db, post_id, workspace_id, connection.id):
+            raise HTTPException(409, "Complete initial history before scheduling")
+    schedule = db.scalar(select(PostSyncSchedule).where(PostSyncSchedule.post_id == post_id,
+        PostSyncSchedule.workspace_id == workspace_id, PostSyncSchedule.connection_id == connection.id).with_for_update())
+    now = datetime.now(timezone.utc)
+    if schedule is None:
+        schedule = PostSyncSchedule(post_id=post_id,workspace_id=workspace_id,connection_id=connection.id)
+        db.add(schedule)
+    schedule.enabled = payload.enabled
+    schedule.interval_minutes = payload.interval_minutes
+    schedule.page_budget = payload.page_budget
+    schedule.next_due_at = now + timedelta(minutes=payload.interval_minutes)
+    schedule.updated_at = now
+    db.add(AuditLog(workspace_id=workspace_id,actor_user_id=user_id,event_type="facebook.sync_schedule_changed",
+        object_type="social_post",object_id=post_id,metadata_json={"enabled":payload.enabled}))
+    db.commit()
+    return {"schedule": schedule_json(schedule)}
+
+
 @router.get("/posts/status")
 def selected_post_ingestion_status(
     request: Request, db: SessionDep,
@@ -191,6 +241,9 @@ def selected_post_ingestion_status(
                PostSyncState.post_id.in_(post_ids))
     ).all()
     by_post = {state.post_id: (state, job) for state, job in rows}
+    schedules = {s.post_id: s for s in db.scalars(select(PostSyncSchedule).where(
+        PostSyncSchedule.workspace_id == workspace_id, PostSyncSchedule.connection_id == connection.id,
+        PostSyncSchedule.post_id.in_(post_ids))).all()}
     result = []
     for post_id in post_ids:
         state, job = by_post.get(post_id, (None, None))
@@ -199,10 +252,13 @@ def selected_post_ingestion_status(
             "status": state.status if state else "not_imported",
             "last_checkpoint_at": _iso(state.last_checkpoint_at) if state else None,
             "last_success_at": _iso(state.last_success_at) if state else None,
+            "last_window_success_at": _iso(state.last_window_success_at) if state else None,
+            "schedule": schedule_json(schedules.get(post_id)),
             "last_error": state.last_error if state else None,
             "job": _job_json(job) if job else None,
         })
-    return {"enabled": True, "posts": result}
+    return {"enabled": True, "posts": result, "scheduler_enabled": scheduler_ready(get_settings()),
+            "window_enabled": get_settings().meta_gateway_enabled}
 
 
 def _encode_cursor(row, post_id, content_type):

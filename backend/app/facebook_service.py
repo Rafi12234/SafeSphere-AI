@@ -32,12 +32,14 @@ MAX_PAGES = 500
 class MetaAPIError(Exception):
     """Safe-to-display failure: never contains Meta's raw error response or tokens."""
 
-    def __init__(self, detail: str, status: int = 502, *, retry_after_seconds: int = 0, local_budget: bool = False):
+    def __init__(self, detail: str, status: int = 502, *, retry_after_seconds: int = 0, local_budget: bool = False, provider_code: int | None = None, cursor_rejected: bool = False):
         super().__init__(detail)
         self.detail = detail
         self.status = status
         self.retry_after_seconds = retry_after_seconds
         self.local_budget = local_budget
+        self.provider_code = provider_code
+        self.cursor_rejected = cursor_rejected
 
 
 @dataclass(frozen=True)
@@ -141,6 +143,8 @@ def _get_json(client: httpx.Client, url: str, *, params: dict[str, str | int], l
             raise MetaAPIError("Facebook authorization expired or was rejected. Reconnect your Page.", 400)
         if code in (10, 200, 283):
             raise MetaAPIError("Your Facebook account lacks the required Page permissions.", 403)
+        if code == 100:
+            raise MetaAPIError("Facebook rejected an API parameter.",400,provider_code=100)
         raise MetaAPIError("Facebook rejected this API request. Check app access and permissions.", 502)
     return data
 
