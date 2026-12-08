@@ -193,3 +193,19 @@ def test_worker_failure_marks_permanent_permission_error(monkeypatch):
     assert result["status"] == "failed"
     assert "permissions" in result["last_error"]
     client.close()
+
+
+def test_worker_readiness_on_disposable_postgres():
+    settings = get_settings().model_copy(update={
+        "facebook_app_id": "ci-app",
+        "facebook_app_secret": "ci-secret",
+        "facebook_config_id": "ci-config",
+        "facebook_token_encryption_key": Fernet.generate_key().decode("ascii"),
+        "comment_ingestion_enabled": False,
+    })
+    worker_engine = get_engine()
+    with Session(worker_engine) as db:
+        before = len(db.scalars(select(CommentIngestionJob.id)).all())
+    ingestion_worker.check_worker_ready(worker_engine, settings)
+    with Session(worker_engine) as db:
+        assert len(db.scalars(select(CommentIngestionJob.id)).all()) == before

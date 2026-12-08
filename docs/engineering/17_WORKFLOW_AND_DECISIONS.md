@@ -57,3 +57,5 @@ ID, owner, dependency/status, problem and non-goals, inspected source/commit, AP
 - 2026-11-28: original Phase 1–4 baseline auth/Meta/post/live comments and fictional scans, durable ingestion code.
 - 2026-12-07: PR #8 documentation, #9 multimodal attachments and 0003, #10 video controls and refresh, #11 authorized streaming merged. Neon production updated via reviewed direct SQL with backup and verified counts. User confirmed local multimodal including video. Persistent real ingestion not live verified.
 - 2026-12-07: architecture rebaseline at inspected commit `64338e179262e084ed57488dfeea9027a48dc3ba`: database-first, incremental sync, object storage, asynchronous AI model routing, costs and scale gates. Replaced obsolete engineering docs; public legal pages preserved. No application/schema implementation in documentation change.
+
+- 2026-12-08: SS-002 read-only worker preflight, explicit disabled-by-default environment example and readiness tests added; live local/deployed worker activation remains pending. No production schema/flag changes.
