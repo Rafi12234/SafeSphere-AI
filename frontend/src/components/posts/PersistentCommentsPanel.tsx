@@ -114,7 +114,7 @@ function SavedCommentBrowser({ postId, state }: { postId: string; state?: SyncSt
               <span className="text-xs text-muted-foreground">{comment.content_type} · {comment.content_version
                 ? "v" + comment.content_version : "legacy capture"}{comment.source_status !== "available" ? " · " + comment.source_status : ""}</span>
             </div>
-            <CommentContent message={comment.message} attachment={comment.attachment} permalink={comment.permalink} />
+            <CommentContent message={comment.message} attachment={comment.attachment} permalink={comment.permalink} stored />
           </li>
         ))}
       </ol>
