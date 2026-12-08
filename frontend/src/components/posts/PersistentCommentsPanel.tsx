@@ -8,15 +8,23 @@ import type { PostViewModel } from "@/lib/api/adapters";
 import { CommentContent, type CommentAttachmentData } from "./CommentContent";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent } from "@/components/ui/card";
+import { FILTERS, buildStoredPath, buildStatusPath, nextNavigation, previousNavigation, initialNavigation, type ContentFilter } from "./storedCommentPaging";
 
-type IngestionJob = {
+type Job = {
   id: string;
-  post_id: string;
-  status: "pending" | "running" | "retry" | "completed" | "failed" | "cancelled";
   pages_fetched: number;
   comments_fetched: number;
-  retry_count: number;
+  comments_new: number | null;
+  comments_changed: number | null;
+  comments_unchanged: number | null;
+};
+type SyncStatus = {
+  post_id: string;
+  status: "not_imported" | "pending" | "running" | "retry" | "completed" | "failed" | "cancelled";
+  last_checkpoint_at: string | null;
+  last_success_at: string | null;
   last_error: string | null;
+  job: Job | null;
 };
 type StoredComment = {
   id: string;
@@ -25,200 +33,192 @@ type StoredComment = {
   permalink?: string | null;
   author_name: string | null;
   created_time: string | null;
+  content_type: string;
+  content_version: number;
+  source_status: string;
 };
 type StoredPage = {
   comments: StoredComment[];
   has_more: boolean;
-  next_after_id: string | null;
+  next_cursor: string | null;
   enabled: boolean;
 };
-type StoredListState = {
-  comments: StoredComment[];
-  next: string | null;
-  hasMore: boolean;
-  loading: boolean;
-  error: string | null;
-  loaded: boolean;
+const ACTIVE = new Set(["pending", "running", "retry"]);
+const STATUS_LABEL: Record<SyncStatus["status"], string> = {
+  not_imported: "Not imported yet",
+  pending: "Queued",
+  running: "Retrieving",
+  retry: "Waiting to retry",
+  completed: "Accessible history imported",
+  failed: "Incomplete — retrieval failed",
+  cancelled: "Incomplete — retrieval cancelled",
 };
+
+function SavedCommentBrowser({ postId, state }: { postId: string; state?: SyncStatus }) {
+  const [filter, setFilter] = useState<ContentFilter>("all");
+  const [navigation, setNavigation] = useState(initialNavigation);
+  const page = useQuery({
+    queryKey: ["ingestion", "saved", postId, filter, navigation.cursor,
+      navigation.cursor === null ? state?.last_checkpoint_at : null],
+    queryFn: () => apiClient<StoredPage>(buildStoredPath(postId, filter, navigation.cursor)),
+    // One displayed 50-row page; inactive pages are discarded, not accumulated.
+    gcTime: 0,
+    retry: 1,
+    refetchOnWindowFocus: false,
+  });
+  const items = page.data?.comments ?? [];
+
+  function refresh() {
+    if (navigation.cursor === null) void page.refetch();
+    else setNavigation(initialNavigation());
+  }
+
+  return (
+    <section aria-label="Saved comments from PostgreSQL" className="space-y-3 border-t pt-3">
+      <div className="flex flex-wrap gap-3 items-center justify-between">
+        <div>
+          <h4 className="text-sm font-medium">Saved comments — database view</h4>
+          <p className="text-xs text-muted-foreground">Newest first · up to 50 per page · refreshing this view does not fetch Meta history.</p>
+        </div>
+        <div className="flex gap-2 items-center">
+          <label htmlFor={"comment-type-" + postId} className="text-xs">Type</label>
+          <select id={"comment-type-" + postId} value={filter}
+            className="rounded-md border bg-background px-2 py-1 text-xs"
+            onChange={(event) => {
+              setFilter(event.target.value as ContentFilter);
+              setNavigation(initialNavigation());
+            }}>
+            {FILTERS.map((item) => <option key={item.value} value={item.value}>{item.label}</option>)}
+          </select>
+          <Button size="sm" variant="outline" disabled={page.isFetching} onClick={refresh}>
+            <RefreshCw className="size-3 mr-1" /> Refresh saved
+          </Button>
+        </div>
+      </div>
+      {page.isLoading && <p role="status" className="text-xs text-muted-foreground">Loading saved comments...</p>}
+      {page.error && <p role="alert" className="text-xs text-destructive">{page.error.message}</p>}
+      {page.data && !page.data.enabled && <p role="status" className="text-xs text-muted-foreground">Saved comments are disabled.</p>}
+      {page.data?.enabled && !items.length && (
+        <p className="text-xs text-muted-foreground">{filter !== "all"
+          ? "No saved comments of this type on this page."
+          : "No comments stored yet. Import authorized history to populate this view."}</p>
+      )}
+      <ol className="divide-y">
+        {items.map((comment) => (
+          <li key={comment.id} className="py-3 text-sm">
+            <div className="flex flex-wrap items-baseline gap-2">
+              <span className="text-xs font-medium">{comment.author_name || "Facebook user"}</span>
+              {comment.created_time && !Number.isNaN(Date.parse(comment.created_time)) && (
+                <span className="text-xs text-muted-foreground">{new Date(comment.created_time).toLocaleString()}</span>
+              )}
+              <span className="text-xs text-muted-foreground">{comment.content_type} · {comment.content_version
+                ? "v" + comment.content_version : "legacy capture"}{comment.source_status !== "available" ? " · " + comment.source_status : ""}</span>
+            </div>
+            <CommentContent message={comment.message} attachment={comment.attachment} permalink={comment.permalink} />
+          </li>
+        ))}
+      </ol>
+      <div className="flex flex-wrap items-center justify-between gap-2 border-t pt-3">
+        <span className="text-xs text-muted-foreground">{items.length} on this page (not total)</span>
+        <div className="flex gap-2">
+          <Button variant="outline" size="sm" disabled={page.isFetching || navigation.back.length === 0}
+            onClick={() => setNavigation(previousNavigation)}>Previous</Button>
+          <Button variant="outline" size="sm" disabled={page.isFetching || !page.data?.next_cursor}
+            onClick={() => {
+              const cursor = page.data?.next_cursor;
+              if (cursor) setNavigation((current) => nextNavigation(current, cursor));
+            }}>Next 50</Button>
+        </div>
+      </div>
+      <p className="text-xs text-muted-foreground">Media still uses temporary provider URLs until private object storage is implemented; a saved record does not guarantee playback.</p>
+    </section>
+  );
+}
 
 export function PersistentCommentsPanel({ posts }: { posts: PostViewModel[] }) {
   const queryClient = useQueryClient();
-  const [expandedPost, setExpandedPost] = useState<string | null>(null);
-  const [cached, setCached] = useState<Record<string, StoredListState>>({});
-
+  const [selected, setSelected] = useState<string | null>(null);
+  const [confirmRefresh, setConfirmRefresh] = useState(false);
+  const realPosts = posts.filter((post) => !post.isDemo);
+  const ids = realPosts.map((post) => post.id).sort();
+  const activeId = realPosts.some((post) => post.id === selected) ? selected : realPosts[0]?.id;
   const { data, isLoading, error } = useQuery({
-    queryKey: ["ingestion", "jobs"],
-    queryFn: () => apiClient<{ enabled: boolean; jobs: IngestionJob[] }>("/ingestion/jobs?limit=100"),
-    refetchInterval: (query) => {
-      const jobs = query.state.data?.jobs || [];
-      return jobs.some((job) => ["pending", "running", "retry"].includes(job.status)) ? 3000 : 15000;
+    queryKey: ["ingestion", "selected-status", ids],
+    queryFn: () => apiClient<{ enabled: boolean; posts: SyncStatus[] }>(buildStatusPath(ids)),
+    enabled: ids.length > 0,
+    refetchInterval: (query) => query.state.data?.posts.some((post) => ACTIVE.has(post.status)) ? 3000 : false,
+    refetchOnWindowFocus: true,
+    gcTime: 0,
+    retry: 1,
+  });
+  const enqueue = useMutation({
+    mutationFn: (postIds: string[]) => apiClient("/ingestion/jobs", {
+      method: "POST", body: JSON.stringify({ post_ids: postIds }),
+    }),
+    onSuccess: () => {
+      setConfirmRefresh(false);
+      void queryClient.invalidateQueries({ queryKey: ["ingestion", "selected-status"] });
     },
   });
-
-  const enqueue = useMutation({
-    mutationFn: (postIds: string[]) =>
-      apiClient<{ jobs: IngestionJob[] }>("/ingestion/jobs", {
-        method: "POST",
-        body: JSON.stringify({ post_ids: postIds }),
-      }),
-    onSuccess: () => queryClient.invalidateQueries({ queryKey: ["ingestion", "jobs"] }),
+  const states = new Map(data?.posts.map((post) => [post.post_id, post]));
+  const notImported = ids.filter((id) => states.get(id)?.status === "not_imported");
+  const refreshable = ids.filter((id) => {
+    const state = states.get(id);
+    return state && state.status !== "not_imported" && !ACTIVE.has(state.status);
   });
-
-  async function loadStored(postId: string, reset = false) {
-    const old = cached[postId];
-    if (old?.loading) return;
-    const after = reset ? null : old?.next || null;
-    setCached((current) => ({
-      ...current,
-      [postId]: { ...current[postId], comments: current[postId]?.comments || [],
-        next: current[postId]?.next || null, hasMore: current[postId]?.hasMore || false,
-        loaded: current[postId]?.loaded || false, loading: true, error: null },
-    }));
-    try {
-      const suffix = after ? `&after_id=${encodeURIComponent(after)}` : "";
-      const page = await apiClient<StoredPage>(
-        `/ingestion/posts/${encodeURIComponent(postId)}/comments?limit=50${suffix}`
-      );
-      setCached((current) => {
-        const previously = reset ? [] : current[postId]?.comments || [];
-        const seen = new Set(previously.map((item) => item.id));
-        return {
-          ...current,
-          [postId]: {
-            comments: [...previously, ...page.comments.filter((item) => !seen.has(item.id))],
-            next: page.next_after_id,
-            hasMore: page.has_more,
-            loading: false,
-            error: null,
-            loaded: true,
-          },
-        };
-      });
-    } catch (cause) {
-      setCached((current) => ({
-        ...current,
-        [postId]: {
-          ...(current[postId] || { comments: [], next: null, hasMore: false, loaded: false }),
-          loading: false,
-          error: cause instanceof Error ? cause.message : "Could not load saved comments.",
-        },
-      }));
-    }
-  }
-
-  const realPosts = posts.filter((post) => !post.isDemo);
-
+  if (!ids.length) return <p className="text-xs text-muted-foreground">Demo posts do not have saved real Facebook comments.</p>;
   return (
-    <section className="space-y-3 border rounded-lg p-4 bg-card" aria-label="Background comment ingestion">
+    <section className="space-y-3 border rounded-lg p-4 bg-card" aria-label="Persistent comment ingestion">
       <div className="flex flex-wrap items-start justify-between gap-3">
-        <div>
-          <h3 className="text-base font-semibold flex items-center gap-2">
-            <Database className="size-4" /> Persistent comment ingestion
-          </h3>
-          <p className="text-xs text-muted-foreground mt-1 max-w-2xl">
-            Queue selected posts for background retrieval. The worker stores real comments in
-            Neon in small deduplicated batches. AI scans are still separate demo data.
-          </p>
+        <div className="max-w-2xl">
+          <h3 className="text-base font-semibold flex items-center gap-2"><Database className="size-4" /> Saved comments</h3>
+          <p className="text-xs text-muted-foreground mt-1">Import accessible history once using the background worker. Normal visits read PostgreSQL only. Real AI analysis is not enabled.</p>
         </div>
-        <Button
-          size="sm"
-          disabled={isLoading || !data?.enabled || enqueue.isPending || !realPosts.length}
-          onClick={() => enqueue.mutate(realPosts.map((post) => post.id))}
-        >
-          {enqueue.isPending ? <Loader2 className="size-4 animate-spin mr-2" /> :
-            <Database className="size-4 mr-2" />}
-          {enqueue.isPending ? "Queueing..." : "Save selected comments"}
-        </Button>
+        <div className="flex flex-wrap gap-2">
+          <Button size="sm" disabled={isLoading || !data?.enabled || enqueue.isPending || !notImported.length}
+            onClick={() => enqueue.mutate(notImported)}>
+            {enqueue.isPending ? <Loader2 className="size-4 animate-spin mr-2" /> : <Database className="size-4 mr-2" />}
+            Import new selections ({notImported.length})
+          </Button>
+          <Button size="sm" variant="outline" disabled={!data?.enabled || enqueue.isPending || !refreshable.length}
+            onClick={() => setConfirmRefresh((value) => !value)}>Refresh history ({refreshable.length})</Button>
+        </div>
       </div>
+      {confirmRefresh && (
+        <div className="border rounded-md p-3 space-y-2">
+          <p className="text-xs">This explicitly requests another historical Meta retrieval for {refreshable.length} selected post(s). It may be expensive on large posts. Incremental sync is not implemented yet.</p>
+          <div className="flex gap-2">
+            <Button size="sm" disabled={enqueue.isPending || !refreshable.length}
+              onClick={() => enqueue.mutate(refreshable)}>Confirm historical refresh</Button>
+            <Button size="sm" variant="ghost" onClick={() => setConfirmRefresh(false)}>Cancel</Button>
+          </div>
+        </div>
+      )}
       {!isLoading && data && !data.enabled && (
-        <p role="note" className="text-xs text-amber-700 dark:text-amber-300">
-          Background ingestion is disabled until the Neon migration and Render worker are configured.
-          The live read-only comment viewer above still works.
-        </p>
+        <p role="note" className="text-xs text-amber-700 dark:text-amber-300">Persistent ingestion is disabled. Apply the reviewed schema and start the separate worker before enabling it.</p>
       )}
-      {error && (
-        <p className="text-xs text-destructive" role="alert">
-          Unable to retrieve ingestion status. Check database migration and backend deployment.
-        </p>
-      )}
-      {enqueue.error && (
-        <p role="alert" className="text-xs text-destructive">{enqueue.error.message}</p>
-      )}
-
+      {error && <p role="alert" className="text-xs text-destructive">Unable to retrieve ingestion status: {error.message}</p>}
+      {enqueue.error && <p role="alert" className="text-xs text-destructive">{enqueue.error.message}</p>}
       {data?.enabled && realPosts.map((post) => {
-        const job = data.jobs.find((candidate) => candidate.post_id === post.id);
-        const isOpen = expandedPost === post.id;
-        const stored = cached[post.id];
+        const state = states.get(post.id);
+        const job = state?.job;
         return (
           <Card key={post.id}>
-            <CardContent className="p-3 space-y-3">
-              <div className="flex flex-wrap gap-3 justify-between items-center">
+            <CardContent className="p-3 space-y-2">
+              <div className="flex flex-wrap gap-2 justify-between items-center">
                 <div className="min-w-0 flex-1">
                   <p className="text-sm line-clamp-1">{post.caption || post.providerPostId}</p>
-                  <p className="text-xs text-muted-foreground mt-1">
-                    {job
-                      ? `${job.status} · ${job.pages_fetched} API pages · ${job.comments_fetched} comments fetched`
-                      : "Not queued"}
-                  </p>
+                  <p className="text-xs text-muted-foreground">{state ? STATUS_LABEL[state.status] : "Status unavailable"}{job ? " · " + job.pages_fetched + " API pages · " + job.comments_fetched + " observations" : ""}</p>
+                  {job?.comments_new != null && (
+                    <p className="text-xs text-muted-foreground">New: {job.comments_new} · changed: {job.comments_changed} · unchanged: {job.comments_unchanged}</p>
+                  )}
+                  {state?.last_success_at && <p className="text-xs text-muted-foreground">Last completed retrieval: {new Date(state.last_success_at).toLocaleString()}</p>}
+                  {state?.last_error && <p role="alert" className="text-xs text-destructive">{state.last_error}</p>}
                 </div>
-                <Button
-                  size="sm"
-                  variant="outline"
-                  onClick={() => {
-                    if (isOpen) setExpandedPost(null);
-                    else {
-                      setExpandedPost(post.id);
-                      void loadStored(post.id, true);
-                    }
-                  }}
-                >
-                  {isOpen ? "Hide saved comments" : "View saved comments"}
-                </Button>
+                <Button variant={activeId === post.id ? "secondary" : "outline"} size="sm"
+                  aria-pressed={activeId === post.id} onClick={() => setSelected(post.id)}>View saved comments</Button>
               </div>
-              {job?.last_error && (
-                <p role="alert" className="text-xs text-destructive">{job.last_error}</p>
-              )}
-              {isOpen && (
-                <div className="border-t pt-3 space-y-3">
-                  <div className="flex items-center justify-between">
-                    <p className="text-xs text-muted-foreground">
-                      {stored?.comments.length || 0} saved comments loaded
-                    </p>
-                    <Button size="sm" variant="ghost" disabled={stored?.loading}
-                      onClick={() => loadStored(post.id, true)}>
-                      <RefreshCw className="size-3 mr-1" /> Refresh
-                    </Button>
-                  </div>
-                  {stored?.error && <p role="alert" className="text-xs text-destructive">{stored.error}</p>}
-                  {stored?.loaded && stored.comments.length === 0 && (
-                    <p className="text-xs text-muted-foreground">
-                      No comments stored for this post yet. The worker may still be running.
-                    </p>
-                  )}
-                  <ol className="divide-y">
-                    {(stored?.comments || []).map((comment) => (
-                      <li key={comment.id} className="py-2 text-sm">
-                        <span className="text-xs font-medium">
-                          {comment.author_name || "Facebook user"}
-                        </span>
-                        {comment.created_time && !Number.isNaN(Date.parse(comment.created_time)) && (
-                          <span className="text-xs text-muted-foreground ml-2">
-                            {new Date(comment.created_time).toLocaleString()}
-                          </span>
-                        )}
-                        <CommentContent message={comment.message} attachment={comment.attachment} permalink={comment.permalink} />
-                      </li>
-                    ))}
-                  </ol>
-                  {stored?.loading && <p className="text-xs text-muted-foreground">Loading saved comments...</p>}
-                  {stored?.hasMore && (
-                    <Button size="sm" variant="outline" disabled={stored.loading}
-                      onClick={() => loadStored(post.id)}>
-                      Load 50 more saved comments
-                    </Button>
-                  )}
-                </div>
-              )}
+              {activeId === post.id && <SavedCommentBrowser key={post.id} postId={post.id} state={state} />}
             </CardContent>
           </Card>
         );

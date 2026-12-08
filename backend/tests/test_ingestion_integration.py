@@ -263,3 +263,78 @@ def test_version_replay_signed_url_change_and_rollback(monkeypatch):
         assert rows["child"].parent_comment_id == rows["later"].id
         assert len(db.scalars(select(OutboxEvent).where(OutboxEvent.post_id == post_id)).all()) == 3
     client.close()
+
+
+def test_stored_timeline_filters_and_scoped_status_without_provider(monkeypatch):
+    from app import comments as live_comments
+    from datetime import datetime, timezone
+    settings = get_settings().model_copy(update={
+        "comment_ingestion_enabled": True,
+        "facebook_token_encryption_key": Fernet.generate_key().decode("ascii"),
+    })
+    monkeypatch.setattr(ingestion, "get_settings", lambda: settings)
+    client, workspace = account()
+    connection_id, post_id = fixture_page(workspace, settings)
+    body = {"post_ids": [str(post_id)]}
+    job = client.post("/ingestion/jobs", json=body, headers={"Origin": ORIGIN})
+    assert job.status_code == 202
+    status = client.get("/ingestion/posts/status", params=[("post_ids", str(post_id))])
+    assert status.status_code == 200
+    assert status.json()["posts"][0]["status"] == "pending"
+
+    batch = [
+        {"id": "newer", "message": "new", "created_time": "2026-12-07T12:00:00Z"},
+        {"id": "tie1", "message": "same date", "created_time": "2026-12-07T10:00:00Z"},
+        {"id": "tie2", "message": "same date", "created_time": "2026-12-07T10:00:00Z"},
+        {"id": "undated1", "attachment": {"media_type": "image", "provider_type": "photo"}},
+        {"id": "undated2", "message": "unknown time"},
+    ]
+    monkeypatch.setattr(ingestion_worker, "fetch_comment_batch",
+                        lambda *args: {"comments": batch, "next_cursor": None})
+    assert ingestion_worker.process_one_page(get_engine(), settings)
+    def forbidden(*args, **kwargs):
+        raise AssertionError("Stored data read must not call Meta")
+    monkeypatch.setattr(live_comments, "fetch_comment_batch", forbidden)
+    monkeypatch.setattr(ingestion_worker, "fetch_comment_batch", forbidden)
+
+    status = client.get("/ingestion/posts/status", params=[("post_ids", str(post_id))]).json()["posts"][0]
+    assert status["status"] == "completed" and status["last_success_at"]
+    assert status["job"]["comments_new"] == 5
+    assert "history_cursor" not in status
+    url = f"/ingestion/posts/{post_id}/comments"
+    expected = []
+    with Session(get_engine()) as db:
+        expected = [str(row.id) for row in db.scalars(select(SocialComment).where(
+            SocialComment.post_id == post_id, SocialComment.is_demo.is_(False)
+        ).order_by(SocialComment.published_at.desc().nullslast(), SocialComment.id.desc()))]
+    seen = []
+    cursor = None
+    first_cursor = None
+    for _ in range(3):
+        params = {"limit": 2}
+        if cursor:
+            params["cursor"] = cursor
+        response = client.get(url, params=params)
+        assert response.status_code == 200, response.text
+        page = response.json()
+        seen.extend(row["id"] for row in page["comments"])
+        cursor = page["next_cursor"]
+        first_cursor = first_cursor or cursor
+    assert cursor is None and seen == expected and len(set(seen)) == 5
+    only_images = client.get(url, params={"content_type": "image"}).json()["comments"]
+    assert len(only_images) == 1 and only_images[0]["provider_comment_id"] == "undated1"
+    assert client.get(url, params={"cursor": first_cursor, "content_type": "image"}).status_code == 422
+    assert client.get(url, params={"cursor": "invalid"}).status_code == 422
+    assert client.get(url, params={"limit": 101}).status_code == 422
+    outsider, _ = account()
+    assert outsider.get("/ingestion/posts/status", params=[("post_ids", str(post_id))]).status_code == 404
+    assert outsider.get(url).status_code == 404
+    with Session(get_engine()) as db:
+        conn = db.get(SocialConnection, connection_id)
+        conn.status = "disconnected"
+        conn.encrypted_token = None
+        db.commit()
+    assert client.get(url).status_code == 404
+    assert client.get("/ingestion/posts/status", params=[("post_ids", str(post_id))]).status_code == 404
+    client.close()
+    outsider.close()

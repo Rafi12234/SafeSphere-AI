@@ -36,7 +36,7 @@ const INITIAL: CommentState = {
   error: null, complete: false, reachedBatchLimit: false,
 };
 
-export function SelectedPostComments({ posts }: { posts: PostViewModel[] }) {
+export function SelectedPostComments({ posts, diagnosticOnly = false }: { posts: PostViewModel[]; diagnosticOnly?: boolean }) {
   const [results, setResults] = useState<Record<string, CommentState>>({});
   const stateRef = useRef<Record<string, CommentState>>({});
   const busy = useRef(new Set<string>());
@@ -50,6 +50,7 @@ export function SelectedPostComments({ posts }: { posts: PostViewModel[] }) {
 
   async function load(post: PostViewModel, allPages: boolean, refresh = false) {
     if (post.isDemo || busy.current.has(post.id)) return;
+    if (diagnosticOnly) { allPages = false; refresh = true; }
     const previous = stateRef.current[post.id] || INITIAL;
     if (previous.complete && !refresh) return;
     busy.current.add(post.id);
@@ -58,7 +59,7 @@ export function SelectedPostComments({ posts }: { posts: PostViewModel[] }) {
     let cursor = refresh ? null : previous.started ? previous.nextCursor : null;
     let replaceOnFirstPage = refresh;
     const seen = new Set<string>();
-    const maxPages = allPages ? 100 : 1; // Bounded per click; resume using the returned cursor.
+    const maxPages = allPages && !diagnosticOnly ? 100 : 1; // Bounded per click; resume using the returned cursor.
     let pagesRead = 0;
     try {
       while (pagesRead < maxPages) {

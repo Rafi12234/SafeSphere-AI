@@ -36,6 +36,7 @@ export default function PostsPage() {
   const createScanMutation = useCreateScan();
 
   const [selectedIds, setSelectedIds] = useState<string[]>([]);
+  const [showLiveDiagnostic, setShowLiveDiagnostic] = useState(false);
 
   const posts = data?.posts || [];
   const page = data?.page;
@@ -265,13 +266,28 @@ export default function PostsPage() {
           </div>
         )}
 
-        {/* Read-only live Facebook comments, separate from fictional scan results. */}
-        {page && selectedIds.length > 0 && (
-          <SelectedPostComments posts={posts.filter((post) => selectedIds.includes(post.id))} />
-        )}
-
+        {/* Saved data is the primary comment view. No Meta request on selection. */}
         {page && selectedIds.length > 0 && (
           <PersistentCommentsPanel posts={posts.filter((post) => selectedIds.includes(post.id))} />
+        )}
+
+        {page && !page.isDemo && selectedIds.length > 0 && (
+          <section className="space-y-2 rounded-md border p-3" aria-label="Advanced Facebook diagnostic">
+            <Button type="button" size="sm" variant="ghost"
+              aria-expanded={showLiveDiagnostic}
+              onClick={() => setShowLiveDiagnostic((value) => !value)}>
+              {showLiveDiagnostic ? "Hide live diagnostic" : "Advanced: live Meta diagnostic"}
+            </Button>
+            {showLiveDiagnostic && (
+              <>
+                <p className="text-xs text-amber-700 dark:text-amber-300">
+                  Diagnostic only: explicitly requesting a live page contacts Meta. Results are not saved.
+                  Use the stored comments panel for normal work.
+                </p>
+                <SelectedPostComments posts={posts.filter((post) => selectedIds.includes(post.id))} diagnosticOnly />
+              </>
+            )}
+          </section>
         )}
 
         {/* Empty state: Page connected but no posts synced */}
@@ -349,7 +365,7 @@ export default function PostsPage() {
                   className="gap-2"
                 >
                   <Play className="size-3.5 fill-current" />
-                  {createScanMutation.isPending ? "Starting..." : "Start scan"}
+                  {createScanMutation.isPending ? "Starting..." : "Demo scan"}
                 </Button>
               </div>
             </div>
