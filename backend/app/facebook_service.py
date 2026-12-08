@@ -4,6 +4,8 @@ Never log authorization codes, user/Page tokens, App Secrets, or raw Meta URLs
 containing credentials. Network requests go only to fixed Meta hosts.
 """
 import hashlib
+import logging
+import math
 import hmac
 import re
 import secrets
@@ -15,6 +17,11 @@ from cryptography.fernet import Fernet
 from fastapi import HTTPException
 
 from .config import Settings
+from . import meta_gateway
+
+# HTTPX INFO includes full request URLs with access_token/appsecret_proof.
+logging.getLogger("httpx").setLevel(logging.WARNING)
+logging.getLogger("httpcore").setLevel(logging.WARNING)
 
 
 REQUIRED_PERMISSIONS = ("pages_show_list", "pages_read_engagement")
@@ -25,10 +32,12 @@ MAX_PAGES = 500
 class MetaAPIError(Exception):
     """Safe-to-display failure: never contains Meta's raw error response or tokens."""
 
-    def __init__(self, detail: str, status: int = 502):
+    def __init__(self, detail: str, status: int = 502, *, retry_after_seconds: int = 0, local_budget: bool = False):
         super().__init__(detail)
         self.detail = detail
         self.status = status
+        self.retry_after_seconds = retry_after_seconds
+        self.local_budget = local_budget
 
 
 @dataclass(frozen=True)
@@ -94,13 +103,35 @@ def _graph_base(settings: Settings) -> str:
     return f"https://graph.facebook.com/{settings.facebook_graph_version}"
 
 
-def _get_json(client: httpx.Client, url: str, *, params: dict[str, str | int]) -> dict:
+def _get_json(client: httpx.Client, url: str, *, params: dict[str, str | int], limits=None) -> dict:
+    if limits:
+        try:
+            wait = meta_gateway.acquire(limits)
+        except meta_gateway.BudgetUnavailable:
+            raise MetaAPIError("Shared Meta budget unavailable; retry later",503,retry_after_seconds=5,local_budget=True) from None
+        if wait > 0:
+            raise MetaAPIError("Meta request deferred by shared pacing/cooldown",429,
+                               retry_after_seconds=math.ceil(wait),local_budget=True)
     try:
         response = client.get(url, params=params, timeout=15.0, follow_redirects=False)
-        data = response.json()
-    except (httpx.RequestError, ValueError) as exc:
+    except httpx.RequestError:
         raise MetaAPIError("Could not contact Meta. Please retry the connection.") from None
-    if not isinstance(data, dict):
+    try:
+        data = response.json()
+    except ValueError:
+        data = None
+    error = data.get("error") if isinstance(data,dict) else None
+    code = error.get("code") if isinstance(error,dict) else None
+    code = code if type(code) is int else None
+    wait = 0
+    if limits:
+        try:
+            wait = meta_gateway.observe(limits,response.headers,response.status_code,code)
+        except meta_gateway.BudgetUnavailable:
+            raise MetaAPIError("Shared Meta budget unavailable; retry later",503,retry_after_seconds=5,local_budget=True) from None
+    if response.status_code == 429 or code in meta_gateway.RATE_CODES:
+        raise MetaAPIError("Meta rate limit reached; retrying with backoff.",429,retry_after_seconds=max(wait,1))
+    if not isinstance(data,dict):
         raise MetaAPIError("Meta returned an unexpected response.")
     if response.status_code >= 400 or "error" in data:
         error = data.get("error")
@@ -108,18 +139,21 @@ def _get_json(client: httpx.Client, url: str, *, params: dict[str, str | int]) -
         # Do NOT forward arbitrary error.message; it may contain sensitive values.
         if code in (190, 102):
             raise MetaAPIError("Facebook authorization expired or was rejected. Reconnect your Page.", 400)
-        if code in (4, 17, 32, 613) or response.status_code == 429:
-            raise MetaAPIError("Meta rate limit reached; retrying with backoff.", 429)
         if code in (10, 200, 283):
             raise MetaAPIError("Your Facebook account lacks the required Page permissions.", 403)
         raise MetaAPIError("Facebook rejected this API request. Check app access and permissions.", 502)
     return data
 
 
+def _limits(settings, token=None, page_id=None):
+    return meta_gateway.buckets(settings,token,page_id) if getattr(settings,"meta_gateway_enabled",False) else None
+
+
 def exchange_code(client: httpx.Client, settings: Settings, code: str) -> str:
     data = _get_json(
         client,
         f"{_graph_base(settings)}/oauth/access_token",
+        limits=_limits(settings),
         params={
             "client_id": settings.facebook_app_id,
             "client_secret": settings.facebook_app_secret,
@@ -139,6 +173,7 @@ def maybe_exchange_long_lived(client: httpx.Client, settings: Settings, token: s
         data = _get_json(
             client,
             f"{_graph_base(settings)}/oauth/access_token",
+            limits=_limits(settings),
             params={
                 "grant_type": "fb_exchange_token",
                 "client_id": settings.facebook_app_id,
@@ -156,11 +191,12 @@ def _app_secret_proof(token: str, settings: Settings) -> str:
     return hmac.new(settings.facebook_app_secret.encode(), token.encode(), hashlib.sha256).hexdigest()
 
 
-def graph_get(client: httpx.Client, settings: Settings, path: str, token: str, *, params: dict[str, str | int] | None = None) -> dict:
+def graph_get(client: httpx.Client, settings: Settings, path: str, token: str, *, params: dict[str, str | int] | None = None, page_id: str | None = None) -> dict:
     # All paths supplied by this module are static; never accept user input as URL/path.
     return _get_json(
         client,
         f"{_graph_base(settings)}/{path.lstrip('/')}",
+        limits=_limits(settings,token,page_id),
         params={
             **(params or {}),
             "access_token": token,

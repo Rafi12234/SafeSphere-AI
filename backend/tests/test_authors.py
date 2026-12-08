@@ -56,7 +56,7 @@ def test_author_cache_scope_and_manual_provenance(monkeypatch):
         db.commit()
     url="/authors/"+str(aid)
     calls=[]
-    def fake_graph(client_http, settings_used, path, token, *, params):
+    def fake_graph(client_http, settings_used, path, token, *, params, page_id=None):
         calls.append(path)
         assert token=="ci" and path=="98765" and params=={"fields":"id,picture"}
         return {"id":"98765","picture":{"data":{"url":"https://scontent.fbcdn.net/ci.jpg","is_silhouette":False}}}

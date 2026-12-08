@@ -148,7 +148,7 @@ def refresh_author(author_id: UUID, request: Request, db: SessionDep):
     try:
         token = decrypt_page_token(credential, settings)
         with httpx.Client(timeout=15, follow_redirects=False) as client:
-            data = graph_get(client, settings, provider_id, token, params={"fields": "id,picture"})
+            data = graph_get(client, settings, provider_id, token, params={"fields": "id,picture"}, page_id=conn.provider_account_id)
         # A different ID is never treated as a match. Names from comment records
         # remain the source of display names; only optional avatar is enriched.
         if data.get("id") == provider_id:

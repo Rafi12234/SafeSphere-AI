@@ -110,7 +110,7 @@ def fetch_page_posts(
     if after is not None:
         params["after"] = after
     # This is Page-owned published content, not the wider Page feed/comments.
-    data = graph_get(client, settings, f"{page_id}/published_posts", page_token, params=params)
+    data = graph_get(client, settings, f"{page_id}/published_posts", page_token, params=params, page_id=page_id)
     rows = data.get("data")
     if not isinstance(rows, list):
         raise MetaAPIError("Meta returned an invalid published-post list")
