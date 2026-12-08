@@ -65,3 +65,5 @@ ID, owner, dependency/status, problem and non-goals, inspected source/commit, AP
 - 2026-12-08: SS-009 database-first viewer, scoped status/timeline endpoints and 0005 filter index, bounded frontend navigation tests and disposable DB no-provider/authorization tests. Live migrations/browser smoke pending; no production writes in PR.
 
 - 2026-12-08 SS-010 session revocation, strict origins, cancellation and owner-confirmed retention/deletion request workflow; 0006 additive SQL. Full purge, restore and credential rotation not claimed complete.
+
+- 2026-12-08: SS-010 0006 applied directly to Neon, 29 tables, existing 37 comments unchanged. SS-043 0007 scoped cache and user-provided link provenance; opt-in provider check and mocked tests, live capability still pending.

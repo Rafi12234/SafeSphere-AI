@@ -5,6 +5,7 @@ from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import Session
 
 from .auth import router as auth_router
+from .authors import router as authors_router
 from .lifecycle import router as lifecycle_router
 from .facebook import _require_origin
 from .facebook import router as facebook_router
@@ -55,3 +56,5 @@ app.include_router(ingestion_router)
 app.include_router(scans_router)
 
 app.include_router(lifecycle_router)
+
+app.include_router(authors_router)
