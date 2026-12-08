@@ -2,11 +2,11 @@
 
 Bangladesh-first AI-assisted safety and evidence platform for authorized Facebook Pages. Next.js + FastAPI + PostgreSQL. Private hackathon prototype now; future multi-tenant commercial product designed for 500K–1M accessible comments per post, not yet benchmarked.
 
-**Read the [authoritative engineering handbook](docs/engineering/README.md)**. Start with [current state](docs/engineering/02_CURRENT_STATE.md), [system architecture](docs/engineering/03_ARCHITECTURE.md), and [implementation roadmap/status](docs/engineering/16_IMPLEMENTATION_PLAN.md). All old engineering documentation is superseded.
+**Read the [authoritative engineering handbook](docs/engineering/README.md)**. Start with [current state](docs/engineering/02_CURRENT_STATE.md), [system architecture](docs/engineering/03_ARCHITECTURE.md), and [implementation roadmap/status](docs/engineering/16_IMPLEMENTATION_PLAN.md). All old engineering documentation is superseded. The [unified batch workflow](docs/engineering/18_UNIFIED_BATCH_WORKFLOW.md) is the accepted next design: one-click analysis, sequential historical pages with parallel modality work inside each page, automatic change monitoring. It is not implemented yet.
 
 ## Current reality
 
-Real Page OAuth, posts and text/image/GIF/video comment retrieval verified in the team-controlled environment; video playback via authorized streaming. PostgreSQL 0003 schema applied; durable ingestion worker coded/tested, live activation and database-first UX remain next. Real A1–A5, RAG, MCP, permanent media storage, messaging, evidence reports, billing and public access are planned. Current scans are explicitly fictional; no AI inference. Never use demo evidence as real.
+Real Page OAuth, posts and text/image/GIF/video comment retrieval verified in the team-controlled environment; video playback via authorized streaming. PostgreSQL 0009 schema applied directly; durable worker, stored timeline, comment versions/outbox, revocable sessions, optional author metadata, shared gateway and bounded reconciliation implemented. Local ingestion/versioning and bounded refresh verified; see current state for exact remaining tests. Real A1–A5, RAG, MCP, permanent media storage, messaging, evidence reports, billing and public access are planned. Current scans are explicitly fictional; no AI inference. Never use demo evidence as real.
 
 ## Local development
 

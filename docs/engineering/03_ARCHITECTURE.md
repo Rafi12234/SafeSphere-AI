@@ -38,10 +38,12 @@ Logical boxes may share the same physical PostgreSQL or worker binary; diagrams 
 
 ## Critical data flows and invariants
 
+The [unified batch workflow](18_UNIFIED_BATCH_WORKFLOW.md) is the controlling contract. Historical fetch is sequential per post; workers within a page are concurrent; a durable barrier releases the next historical fetch only after every member has a terminal outcome. Fresh verified changes use a separately bounded lane. The diagram shows components, not permission to fetch ahead.
+
 - **Read path:** browser -> authenticated API -> indexed DB page/aggregate -> optional authorized object URL. No Meta requests during normal revisits. Never buffer all comments or videos in web process. Live viewer becomes bounded diagnostic route, not main UX.
-- **Write path:** request monitor/sync/analysis returns 202 + job ID. Validate tenant, selected connection/post and budget; idempotent enqueue. Ingestion worker makes one cursor request, normalizes, bulk upserts, writes checkpoints and outbox in same transaction. Do not send model requests in that transaction.
+- **Write path:** one Start Analysis action returns 202 + durable per-post run IDs (target). Validate tenant, selected connection/post and budget; idempotent enqueue. Ingestion worker makes one cursor request, normalizes, bulk upserts, writes checkpoints, batch membership and outbox in same transaction (membership/barrier pending SS-050). Do not send model requests in that transaction.
 - **Change path:** webhook receiver verifies raw signature, persists inbox event, ACKs quickly; workers hydrate only missing fields and reconcile out-of-order events. Retry bounded; ambiguous deletion is not proof.
-- **Processing path:** independent media/A1/A2 queues; context-aware fusion creates versioned finding; A3 incremental aggregation; A4 only on selected case; A5 bounded retrieval. Ingest continues while analysis runs. Online/urgent tasks do not wait behind historical backfill.
+- **Processing path:** independent media/A1/A2 queues; context-aware fusion creates versioned finding; A3 incremental aggregation; A4 only on selected case; A5 bounded retrieval. The next historical page waits for the current batch barrier; fresh events may queue and hydrate through a bounded lane while analysis runs. Online/urgent work does not wait behind historical backfill. Per-version current-result fencing prevents stale edits from overwriting newer results.
 - **Delivery path:** report draft, review, immutable approved package, explicit authenticated approval, authorized delivery or manual export. No agent or generic MCP tool can authorize external sending.
 
 ## Interfaces (proposed, not yet implemented)

@@ -1,52 +1,46 @@
 # 02 — Current implementation and evidence
 
-Snapshot: 2026-12-07, inspected code baseline `64338e179262e084ed57488dfeea9027a48dc3ba`. User confirmed local multimodal retrieval after the video-streaming fix. Runtime observations apply to the team-owned Page, not arbitrary customers.
+Snapshot: 2026-12-08; code baseline `8b9c71ed1a23676fbccd503e94e369f059afefe0` (PR #20). Neon read-only verification during this documentation review. Controlled team Page only. New [unified workflow](18_UNIFIED_BATCH_WORKFLOW.md) is accepted design, not code.
 
 | Feature | Status | Evidence / limitation |
 |---|---|---|
-| Auth, workspace, cookie session | CODED/TESTED, local app in use | auth.py, security.py, memberships; full target RBAC/step-up pending |
-| Facebook Login for Business | VERIFIED limited | team-authorized Page, encrypted token, config_id, one-time state, Page select/disconnect |
-| Real published posts | VERIFIED limited | posts.py, cached post rows |
-| Text and replies | VERIFIED limited | comments.py uses Graph filter=stream; parent-link capture not verified |
-| Tester display name and provider author ID | VERIFIED API | Same tester ID across two posts; likely Page scoped, no cross-Page inference |
-| Tester avatar | VERIFIED API only | direct author query returned picture; automatic app capture/cache not implemented |
-| Public profile URL | PARTIAL | user manually supplied matching tester link; API omitted link; no stored verification UX yet |
-| Image and GIF comments | VERIFIED local | user confirmed rendering; metadata parser + GIF fallback |
-| Video | VERIFIED local per user after PR 11 | video_inline media.source direct MP4, 15s example; authorized same-origin streaming; no permanent file or frame analysis |
-| Direct comment permalink | VERIFIED API / CODED UI | Meta provided links |
-| Schema 0003 | VERIFIED production Neon | direct SQL on 2026-12-07; backup ready, 24 tables including alembic_version |
-| Durable queue and worker | CODED/TESTED | worker leases, SKIP LOCKED, upsert, cursor + rows in one txn, retries; feature disabled by default, live real ingestion not yet verified |
-| Stored viewer | CODED/TESTED | keyset UUID pagination; not main data source |
-| Full demo scans | DEMO | 18-second scripted scan, fictional rows; not real AI |
-| Dashboard / cases / reports | PARTIAL / DEMO | UI shell, fixtures and existing demo routes; real workflows pending |
-| Incremental webhooks / rate governance | TODO | worker has local pacing, no distributed budget/inbox |
-| Permanent media and object storage | TODO | attachment JSON and CDN streaming only |
-| A1–A5, MCP, legal RAG | TODO | no real agents/models, no RAG/MCP endpoints |
-| Messaging, exact-version approval/delivery | TODO | tables/design only |
-| Billing | TODO | initial usage tables are not real monetary ledger |
-| 500K–1M benchmark | TODO | design goal, no measured proof |
-| Public Meta launch | EXTERNAL/deferred | production scopes/app review/verification not complete |
+| Auth, workspace, revocable session | CODED/TESTED + local login confirmed | #16, #19 fixed legacy-cookie redirect; broader RBAC/step-up and rotation pending |
+| Facebook Login for Business, cached posts | VERIFIED limited | Team-authorized Page, encrypted credential, selection, real post retrieval |
+| Text/replies, scoped authors, permalinks | VERIFIED limited | filter=stream; parent field opt-in not live verified; no universal ID inference |
+| Images/GIF/video | VERIFIED local | #9–11; normalized metadata and ticketed same-origin video; no permanent bytes |
+| Neon schema 0001–0009 | VERIFIED | 31 physical tables incl alembic_version; reviewed direct SQL, backups and preserved data |
+| Persistent worker and replay | VERIFIED limited + CI | #13; 6 completed jobs now, no duplicate groups; live crash/recovery not proven |
+| Versioning/outbox | VERIFIED limited + CI | #14; 8/8 real rows versioned, 9 versions and 9 outbox rows; dispatcher not implemented |
+| DB-first stored timeline | CODED/TESTED + local saved-view use | #15; chronological 50-row pages/filter, no Meta history on read, bounded live diagnostic |
+| Security lifecycle | CODED/TESTED | #16; owner-confirmed local purge/refusal of dependent data, cancellation, retention review; no live deletion/restore/rotation/full policy signoff |
+| Scoped author metadata | CODED/TESTED | #17; manual unverified URL, opt-in avatar cache default off; app lookup and live permission smoke outstanding |
+| Shared Meta gateway | VERIFIED limited + CI | #18; 2 budget buckets, local usage; weighted fairness/load test pending |
+| Bounded refresh/scheduler | VERIFIED limited + CI | #20; 3 completed windows, 1 new + 1 changed + 22 unchanged observations, one enabled schedule; automatic due-trigger not independently distinguishable from manual run |
+| Unified sequential fetch/AI barrier + one-click UI | TODO | SS-050/051 then SS-017/018; existing UI still exposes import/window/hourly/history controls, worker still pages independently of AI |
+| Verified event-driven webhooks | TODO | SS-042; actual remote deletion/order not verified |
+| Private permanent media/object playback | TODO | SS-044/045 |
+| Outbox dispatcher, real AI A1–A5, MCP/RAG | TODO | Existing outbox only; no real inference |
+| Scans/cases/reports | DEMO/PARTIAL | fictional simulated scan; actual reviewed case/report workflow pending |
+| Messaging, billing, public launch | TODO/EXTERNAL | no real delivery or ledger; public Meta approval separate |
+| 100K–1M scale benchmark | TODO | target only |
 
-## Verified database change
+## Live database verification (read-only)
 
-Production project on Neon, branch production, database neondb. 0001 baseline lacked queue table and author_display_name. Direct transaction applied 0002 and 0003 equivalent DDL; verified queue's 18 columns, indexes, foreign keys and constraints; nullable attachment_metadata JSONB and author_display_name TEXT; version 0003_comment_attachments. Backup branch named backup-before-comment-ingestion-0003. Before/after counts matched: 2 users, 2 workspaces, 4 connections, 10 posts, 30 comments, 5 authors. Jobs were 0 at verification; these historical counts do not imply current counts or live real ingestion. No credentials in docs. Verify correct DB/branch before future changes.
+Revision 0009_reconciliation; 31 tables, 38 comments (30 demo, 8 real), all 8 real versioned, 9 comment versions, 9 outbox events, 6/6 completed ingestion jobs (3 history, 3 window), 0 duplicate real comment ID groups, 2 shared rate buckets, 1 enabled schedule. Bounded completed jobs show one new, one changed, 22 unchanged observations; total observations are not unique comment counts. Two older historical jobs have unknown coverage and legacy counter breakdown. The database records a schedule enabled; it does not prove a due-triggered run executed. No writes were performed for documentation review. Earlier 37/7 totals are historical checkpoints, not current data.
+
+Applied SQL: 0002–0009 (0001 baseline stamp), backup branch created before reviewed changes; 0004 versions, 0005 filter index, 0006 sessions/lifecycle, 0007 author cache, 0008 gateway, 0009 reconciliation. No pending schema update in this docs PR. Fresh DB uses baseline plus reviewed revisions; production uses guarded direct SQL and recorded version. No credentials in docs.
 
 ## Code map
 
-- backend/app/main.py: FastAPI router inclusion/origin guard/health; config.py/db.py settings and SQLAlchemy.
-- auth.py/security.py, facebook.py/facebook_service.py: account/session, workspace context, OAuth and Graph transport.
-- posts.py/posts_service.py: cached Page posts; comments.py: live fetch, attachment normalization, ticket issuance and authorized stream route; video_stream.py: encrypted short-lived ticket and validated bounded CDN byte-range streaming.
-- ingestion.py: enqueue/status/stored comments; ingestion_worker.py: durable one-page work cycle. It updates existing rows unconditionally, lacks content versions, parent linkage, change-event outbox, shared throttling and immutable evidence. Cursor guard is 20,000 pages/job; a limit failure is incomplete, not full coverage. Live UI max 100 API pages per bulk click, accumulates comments.
-- models.py: subset ORM; original SQL includes additional future tables. migrations 0001/0002/0003. Do not autogenerate or create_all.
-- scans.py/scan_demo.py: fake scan service. frontend/src/app/{dashboard,posts,scans,cases,reports,settings}: product shell; SelectedPostComments.tsx (live), PersistentCommentsPanel.tsx (saved), CommentContent.tsx (media).
-- frontend/src/lib/api: client, adapters, hooks and generated types. Check OpenAPI freshness when adding endpoints.
-- CI uses PostgreSQL 16 disposable DB, manual baseline/migrations, pytest and Next.js build. PRs #9, #10, #11 merged after backend/frontend CI passed. Recheck latest main status before new work.
+- backend/app/main.py, config.py, db.py; auth.py/security.py server-side revocable sessions; frontend/src/proxy.ts and API client prevent stale-cookie redirect loop.
+- facebook.py/facebook_service.py, meta_gateway.py: Page OAuth, selected connection, sanitized Graph transport, app/Page pacing/cooldown; posts.py/posts_service.py cache posts.
+- comments.py, video_stream.py: Graph page normalization, expiring media source metadata and authorized CDN video stream.
+- ingestion.py: enqueue/status/timeline and per-post schedule; ingestion_worker.py: one page per durable lease, cursor/retry, writes comments and outbox; reconciliation.py: optional scheduled provider-order windows; comment_versions.py: version/hash, parent resolution when supplied, transactional outbox. **No AI barrier yet**.
+- authors.py, lifecycle.py: scoped cache/manual URL provenance and owner lifecycle controls.
+- models.py: subset ORM; database baseline SQL + migrations authoritative.
+- frontend/src/app/posts/page.tsx, PersistentCommentsPanel.tsx, SelectedPostComments.tsx, CommentContent.tsx, AuthorMetadataPanel.tsx: current saved primary viewer and engineering controls; simplified run UI pending.
+- scans.py/scan_demo.py: fictional; real analysis must be separate. CI disposable PostgreSQL 16, pytest, frontend unit tests/build. PRs #13–20 merged after passing CI. Verify exact head on new tasks.
 
 ## Next
 
-Implement [SS-002–005 then SS-006–011](16_IMPLEMENTATION_PLAN.md). Existing schema verified, but ingestion not activated/verified. Do not claim data-first UX or full AI system complete.
-
-## 2026-12-08 update
-Local SS-002 preflight and worker startup verified (PR #13); enabled flag and completed ingestion verified by Neon: 1 completed job, 7 real comments, 0 duplicate groups, 3 attachment records, 7 author links and permalinks. User confirmed saved viewer after refresh; no second live job independently observed. SS-008 adds 0004 versioning/state/outbox in code; production remains 0003 until reviewed manual migration and smoke. No hosted worker or public release verified.
-
-SS-009 code: primary saved comments, scoped selected-post status, chronological media filter and bounded pagination; live diagnostic explicit and bounded. Requires 0004 and 0005 manual migrations; not independently verified in user's browser yet. Meta historical refresh remains explicit until incremental sync.
+Implement remaining G2 per [roadmap](16_IMPLEMENTATION_PLAN.md) and [unified workflow](18_UNIFIED_BATCH_WORKFLOW.md), starting SS-042 and then storage/dispatcher/batch barrier/simplified preparation UI. Actual Start Analysis requires real AI, cost and privacy gates. No new external activation from this documentation change. Local security/retention/restore, author/parent permissions and scheduled-trigger evidence remain open.

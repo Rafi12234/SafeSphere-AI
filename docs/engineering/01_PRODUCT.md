@@ -24,9 +24,9 @@ Existing membership implementation is narrower than target RBAC; implement and t
 ## Full intended journey
 
 1. Register/login; create workspace, configure privacy, consent and spend limits.
-2. Connect eligible managed Page through official Meta OAuth. Sync post summaries; select posts or opt into monitoring.
-3. Request bounded historical sync once; persist comments/replies, available scoped author IDs, source links and allowed attachments. Webhooks and reconciliation update changes. Dashboard reads saved data only by default.
-4. As data arrives, run A1 contextual multilingual text and A2 image/GIF/video/audio analysis. Store independent versioned results per comment, coverage and errors.
+2. Connect eligible managed Page through official Meta OAuth. Select posts from stored post summaries; press Start Analysis once after required budget/retention confirmation.
+3. For each post fetch up to 100 accessible comments, persist versions and classify into text/image/GIF/video/mixed; A1 and A2 modality pipelines run concurrently within that batch. Persist individual results and coverage. Only when all members reach terminal outcomes fetch the next historical page. See [unified batch contract](18_UNIFIED_BATCH_WORKFLOW.md).
+4. Automatically monitor new/edited comments via verified webhooks and bounded reconciliation fallback; reanalyze changed versions and update current results without duplicates or stale overwrites. Show simple progress, results, pause/resume/stop and actionable errors. Dashboard reads saved data; technical sync controls are advanced diagnostics. No real analysis label until inference is implemented.
 5. A3 groups relevant findings by authorized Page, thread, time and reliable author ID. Human reviews uncertain/serious results, dismisses false positives and creates evidence cases.
 6. A4 prepares factual report, evidence manifest and PDF with verified Bangladesh legal citations retrieved via Policy MCP.
 7. A5 answers grounded questions and helps revise drafts via dashboard, Telegram and WhatsApp. No raw private data in unsolicited chats.
