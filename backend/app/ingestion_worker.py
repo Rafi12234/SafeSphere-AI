@@ -10,6 +10,7 @@ persisted comments. Nothing is queued unless COMMENT_INGESTION_ENABLED=true.
 """
 from __future__ import annotations
 
+import argparse
 import logging
 import random
 import signal
@@ -18,7 +19,8 @@ from datetime import datetime, timedelta, timezone
 from uuid import UUID, uuid4
 
 import httpx
-from sqlalchemy import and_, or_, select, func
+from sqlalchemy import and_, or_, select, func, text
+from fastapi import HTTPException
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.orm import Session
 
@@ -267,13 +269,38 @@ def process_one_page(engine, settings: Settings) -> bool:
     return True
 
 
-def run_worker() -> None:
-    logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")
-    settings = get_settings()
-    if not settings.comment_ingestion_enabled:
-        raise SystemExit("COMMENT_INGESTION_ENABLED must be true to run the ingestion worker")
+def check_worker_ready(engine, settings: Settings) -> None:
+    """Read-only prerequisite check. No Meta requests, job claims or writes."""
     require_facebook_setup(settings)
-    engine = get_engine()
+    try:
+        with engine.connect() as connection:
+            # A revision marker alone is insufficient: verify mapped columns
+            # on the real relations used by the worker, without reading rows.
+            revisions = connection.execute(text("SELECT version_num FROM alembic_version")).scalars().all()
+            if len(revisions) != 1 or revisions[0] in ("0001_baseline", "0002_comment_ingestion"):
+                raise RuntimeError("Ingestion schema revision 0003 or compatible successor required")
+            for model in (CommentIngestionJob, SocialConnection, SocialPost, SocialAuthor, SocialComment):
+                connection.execute(select(model).limit(0))
+    except Exception:
+        # DB exception strings can include credentials or internal addresses.
+        raise RuntimeError("Ingestion database is unreachable or schema is incompatible. Verify reviewed migrations.") from None
+
+
+def run_worker(*, check_only: bool = False) -> None:
+    logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")
+    try:
+        settings = get_settings()
+        if not check_only and not settings.comment_ingestion_enabled:
+            raise SystemExit("COMMENT_INGESTION_ENABLED must be true to run the ingestion worker")
+        engine = get_engine()
+        check_worker_ready(engine, settings)
+    except HTTPException:
+        raise SystemExit("Facebook backend configuration is missing or invalid") from None
+    except Exception:
+        raise SystemExit("Worker preflight failed: verify database, schema and backend configuration.") from None
+    log.info("Worker preflight passed (database/schema/config); ingestion enabled=%s", settings.comment_ingestion_enabled)
+    if check_only:
+        return
     stopped = False
 
     def stop(_signum, _frame):
@@ -297,4 +324,6 @@ def run_worker() -> None:
 
 
 if __name__ == "__main__":
-    run_worker()
+    parser = argparse.ArgumentParser(description="SafeSphere durable comment ingestion worker")
+    parser.add_argument("--check", action="store_true", help="Read-only prerequisite check; never claims jobs or calls Meta")
+    run_worker(check_only=parser.parse_args().check)

@@ -18,7 +18,7 @@
 
 | Task / DRI | Status | Depends | Deliverable and exit criterion |
 |---|---|---|---|
-| SS-002 M1/M2 | TODO | 001 | Start one local worker; configure separate deployed worker only after staged smoke; same DB/config, restart/health verified |
+| SS-002 M1/M2 | PARTIAL — startup preflight coded; live worker smoke pending | 001 | Start one local worker; configure separate deployed worker only after staged smoke; same DB/config, restart/health verified |
 | SS-003 M1 | TODO | 001,002 | Review retention/privacy, enable flag on API+worker in controlled environment; document rollback |
 | SS-004 M2 | TODO | 003 | Enqueue real Page comments, verify DB counts/IDs/text/media metadata; repeat no duplicates; crash/resume |
 | SS-005 M5 | TODO | 004 | Saved viewer/status works after reload, errors/partial visible; no Meta calls on stored read |
