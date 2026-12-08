@@ -1,3 +1,7 @@
+import { shouldRedirectUnauthorized } from "../sessionRouting";
+
+let redirectingToLogin = false;
+
 export class ApiError extends Error {
   constructor(
     public status: number,
@@ -32,9 +36,12 @@ export async function apiClient<T>(
   }
 
   if (response.status === 401) {
-    // Session expired or invalid; redirect to login if in browser
-    if (typeof window !== "undefined" && !window.location.pathname.startsWith("/login") && !window.location.pathname.startsWith("/register") && window.location.pathname !== "/") {
-      window.location.replace("/login");
+    // Concurrent protected queries may all return 401. Navigate once; the
+    // login route is always reachable even if an old cookie is still present.
+    if (typeof window !== "undefined" && !redirectingToLogin &&
+        shouldRedirectUnauthorized(window.location.pathname, endpoint)) {
+      redirectingToLogin = true;
+      window.location.replace("/login?reason=session_expired");
     }
     const message =
       data && typeof data === "object" && "detail" in data

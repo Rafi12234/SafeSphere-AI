@@ -2,7 +2,6 @@
 
 import React, { useState } from "react";
 import Link from "next/link";
-import { useRouter } from "next/navigation";
 import { useForm } from "react-hook-form";
 import { zodResolver } from "@hookform/resolvers/zod";
 import * as z from "zod";
@@ -22,7 +21,6 @@ const authSchema = z.object({
 type AuthFormData = z.infer<typeof authSchema>;
 
 export function AuthForm({ mode }: { mode: "login" | "register" }) {
-  const router = useRouter();
   const queryClient = useQueryClient();
   const [showPassword, setShowPassword] = useState(false);
   const [serverError, setServerError] = useState<string | null>(null);
@@ -76,9 +74,11 @@ export function AuthForm({ mode }: { mode: "login" | "register" }) {
         });
       }
 
-      await queryClient.invalidateQueries({ queryKey: ["me"] });
-      router.replace("/dashboard");
-      router.refresh();
+      // Drop previous account data and make a fresh document request only
+      // after the backend has issued the new HttpOnly session cookie.
+      await queryClient.cancelQueries();
+      queryClient.clear();
+      window.location.replace("/dashboard");
     } catch (err) {
       if (err instanceof ApiError) {
         setServerError(err.message);
