@@ -9,6 +9,7 @@ import { CommentContent, type CommentAttachmentData } from "./CommentContent";
 import { AuthorMetadataPanel, type AuthorMetadata } from "./AuthorMetadataPanel";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent } from "@/components/ui/card";
+import { preparationAction, preparationLabel, isActive } from "./preparationAction";
 import { FILTERS, buildStoredPath, buildStatusPath, nextNavigation, previousNavigation, initialNavigation, type ContentFilter } from "./storedCommentPaging";
 
 type Job = {
@@ -50,18 +51,7 @@ type StoredPage = {
   next_cursor: string | null;
   enabled: boolean;
 };
-const ACTIVE = new Set(["pending", "running", "retry"]);
-const STATUS_LABEL: Record<SyncStatus["status"], string> = {
-  not_imported: "Not imported yet",
-  pending: "Queued",
-  running: "Retrieving",
-  retry: "Waiting to retry",
-  completed: "Accessible history imported",
-  failed: "Incomplete — retrieval failed",
-  cancelled: "Incomplete — retrieval cancelled",
-};
-
-function SavedCommentBrowser({ postId, state }: { postId: string; state?: SyncStatus }) {
+function SavedCommentBrowser({ postId, state, advanced }: { postId: string; state?: SyncStatus; advanced: boolean }) {
   const [filter, setFilter] = useState<ContentFilter>("all");
   const [navigation, setNavigation] = useState(initialNavigation);
   const page = useQuery({
@@ -81,11 +71,11 @@ function SavedCommentBrowser({ postId, state }: { postId: string; state?: SyncSt
   }
 
   return (
-    <section aria-label="Saved comments from PostgreSQL" className="space-y-3 border-t pt-3">
+    <section aria-label="Saved comments" className="space-y-3 border-t pt-3">
       <div className="flex flex-wrap gap-3 items-center justify-between">
         <div>
-          <h4 className="text-sm font-medium">Saved comments — database view</h4>
-          <p className="text-xs text-muted-foreground">Newest first · up to 50 per page · refreshing this view does not fetch Meta history.</p>
+          <h4 className="text-sm font-medium">Saved comments</h4>
+          <p className="text-xs text-muted-foreground">Newest first · up to 50 per page</p>
         </div>
         <div className="flex gap-2 items-center">
           <label htmlFor={"comment-type-" + postId} className="text-xs">Type</label>
@@ -98,7 +88,7 @@ function SavedCommentBrowser({ postId, state }: { postId: string; state?: SyncSt
             {FILTERS.map((item) => <option key={item.value} value={item.value}>{item.label}</option>)}
           </select>
           <Button size="sm" variant="outline" disabled={page.isFetching} onClick={refresh}>
-            <RefreshCw className="size-3 mr-1" /> Refresh saved
+            <RefreshCw className="size-3 mr-1" /> Reload list
           </Button>
         </div>
       </div>
@@ -108,7 +98,7 @@ function SavedCommentBrowser({ postId, state }: { postId: string; state?: SyncSt
       {page.data?.enabled && !items.length && (
         <p className="text-xs text-muted-foreground">{filter !== "all"
           ? "No saved comments of this type on this page."
-          : "No comments stored yet. Import authorized history to populate this view."}</p>
+          : "No comments saved yet. Prepare comments to retrieve them."}</p>
       )}
       <ol className="divide-y">
         {items.map((comment) => (
@@ -118,10 +108,9 @@ function SavedCommentBrowser({ postId, state }: { postId: string; state?: SyncSt
               {comment.created_time && !Number.isNaN(Date.parse(comment.created_time)) && (
                 <span className="text-xs text-muted-foreground">{new Date(comment.created_time).toLocaleString()}</span>
               )}
-              <span className="text-xs text-muted-foreground">{comment.content_type} · {comment.content_version
-                ? "v" + comment.content_version : "legacy capture"}{comment.source_status !== "available" ? " · " + comment.source_status : ""}</span>
+              <span className="text-xs text-muted-foreground">{comment.content_type}{advanced && comment.content_version ? " · v" + comment.content_version : ""}{comment.source_status !== "available" ? " · " + comment.source_status : ""}</span>
             </div>
-            {comment.author && <AuthorMetadataPanel key={comment.author.id} author={comment.author} />}
+            {advanced && comment.author && <AuthorMetadataPanel key={comment.author.id} author={comment.author} />}
             <CommentContent message={comment.message} attachment={comment.attachment} permalink={comment.permalink} stored />
           </li>
         ))}
@@ -138,7 +127,7 @@ function SavedCommentBrowser({ postId, state }: { postId: string; state?: SyncSt
             }}>Next 50</Button>
         </div>
       </div>
-      <p className="text-xs text-muted-foreground">Media still uses temporary provider URLs until private object storage is implemented; a saved record does not guarantee playback.</p>
+      <p className="text-xs text-muted-foreground">Some older media may no longer play because Facebook links can expire.</p>
     </section>
   );
 }
@@ -147,14 +136,15 @@ export function PersistentCommentsPanel({ posts }: { posts: PostViewModel[] }) {
   const queryClient = useQueryClient();
   const [selected, setSelected] = useState<string | null>(null);
   const [confirmRefresh, setConfirmRefresh] = useState(false);
+  const [advanced, setAdvanced] = useState(false);
   const realPosts = posts.filter((post) => !post.isDemo);
   const ids = realPosts.map((post) => post.id).sort();
-  const activeId = realPosts.some((post) => post.id === selected) ? selected : realPosts[0]?.id;
+  const activeId = realPosts.some((post) => post.id === selected) ? selected : null;
   const { data, isLoading, error } = useQuery({
     queryKey: ["ingestion", "selected-status", ids],
     queryFn: () => apiClient<{ enabled: boolean; posts: SyncStatus[]; window_enabled?: boolean; scheduler_enabled?: boolean }>(buildStatusPath(ids)),
     enabled: ids.length > 0,
-    refetchInterval: (query) => query.state.data?.posts.some((post) => ACTIVE.has(post.status)) ? 3000 : query.state.data?.posts.some((post) => post.schedule?.enabled) ? 15000 : false,
+    refetchInterval: (query) => query.state.data?.posts.some((post) => isActive(post.status)) ? 3000 : query.state.data?.posts.some((post) => post.schedule?.enabled) ? 15000 : false,
     refetchOnWindowFocus: true,
     gcTime: 0,
     retry: 1,
@@ -178,44 +168,29 @@ export function PersistentCommentsPanel({ posts }: { posts: PostViewModel[] }) {
   const notImported = ids.filter((id) => states.get(id)?.status === "not_imported");
   const refreshable = ids.filter((id) => {
     const state = states.get(id);
-    return state && state.status !== "not_imported" && !ACTIVE.has(state.status);
+    return state && state.status !== "not_imported" && !isActive(state.status);
   });
   const windowIds = refreshable.filter((id) => !!states.get(id)?.last_success_at);
+  const action = preparationAction(ids, data?.posts ?? [], !!data?.window_enabled);
+  const busyCount = (data?.posts ?? []).filter(post => isActive(post.status)).length;
   if (!ids.length) return <p className="text-xs text-muted-foreground">Demo posts do not have saved real Facebook comments.</p>;
   return (
-    <section className="space-y-3 border rounded-lg p-4 bg-card" aria-label="Persistent comment ingestion">
+    <section id="selected-posts" className="space-y-3 border rounded-lg p-4 bg-card scroll-mt-4" aria-label="Selected post comments">
       <div className="flex flex-wrap items-start justify-between gap-3">
         <div className="max-w-2xl">
-          <h3 className="text-base font-semibold flex items-center gap-2"><Database className="size-4" /> Saved comments</h3>
-          <p className="text-xs text-muted-foreground mt-1">Import accessible history once using the background worker. Normal visits read PostgreSQL only. Real AI analysis is not enabled.</p>
+          <h3 className="text-base font-semibold flex items-center gap-2"><Database className="size-4" /> Selected posts</h3>
+          <p className="text-xs text-muted-foreground mt-1">Prepare comments once and view them here. Real AI analysis is not available yet.</p>
+          {busyCount > 0 && <p role="status" className="text-xs text-muted-foreground mt-1">{busyCount} post(s) retrieving comments in the background. You can leave this page.</p>}
         </div>
-        <div className="flex flex-wrap gap-2">
-          <Button size="sm" disabled={isLoading || !data?.enabled || enqueue.isPending || !notImported.length}
-            onClick={() => enqueue.mutate({ postIds: notImported, mode: "history" })}>
-            {enqueue.isPending ? <Loader2 className="size-4 animate-spin mr-2" /> : <Database className="size-4 mr-2" />}
-            Import new selections ({notImported.length})
-          </Button>
-          <Button size="sm" variant="outline" disabled={!data?.window_enabled || enqueue.isPending || !windowIds.length}
-            onClick={() => enqueue.mutate({ postIds: windowIds, mode: "window" })}>Refresh bounded window ({windowIds.length})</Button>
-          <Button size="sm" variant="outline" disabled={!data?.enabled || enqueue.isPending || !refreshable.length}
-            onClick={() => setConfirmRefresh((value) => !value)}>Refresh history ({refreshable.length})</Button>
-        </div>
+        {action && <Button size="sm" disabled={isLoading || !data?.enabled || enqueue.isPending}
+          onClick={() => enqueue.mutate({postIds:action.postIds,mode:action.mode})}>
+          {enqueue.isPending ? <Loader2 className="size-4 animate-spin mr-2" /> : <Database className="size-4 mr-2" />}
+          {action.label}{action.postIds.length > 1 ? " (" + action.postIds.length + ")" : ""}
+        </Button>}
       </div>
-      {confirmRefresh && (
-        <div className="border rounded-md p-3 space-y-2">
-          <p className="text-xs">This explicitly requests another historical Meta retrieval for {refreshable.length} selected post(s). It may be expensive on large posts. For routine updates use the bounded window; it does not guarantee complete delta coverage.</p>
-          <div className="flex gap-2">
-            <Button size="sm" disabled={enqueue.isPending || !refreshable.length}
-              onClick={() => enqueue.mutate({ postIds: refreshable, mode: "history" })}>Confirm historical refresh</Button>
-            <Button size="sm" variant="ghost" onClick={() => setConfirmRefresh(false)}>Cancel</Button>
-          </div>
-        </div>
-      )}
-      {!isLoading && data && !data.enabled && (
-        <p role="note" className="text-xs text-amber-700 dark:text-amber-300">Persistent ingestion is disabled. Apply the reviewed schema and start the separate worker before enabling it.</p>
-      )}
-      {error && <p role="alert" className="text-xs text-destructive">Unable to retrieve ingestion status: {error.message}</p>}
-      {scheduleMutation.error && <p role="alert" className="text-xs text-destructive">{scheduleMutation.error.message}</p>}
+      {!isLoading && data && !data.enabled && <p role="note" className="text-xs text-amber-700 dark:text-amber-300">Comment retrieval is unavailable. Contact your workspace operator.</p>}
+      {isLoading && <p role="status" className="text-xs text-muted-foreground">Checking saved comments...</p>}
+      {error && <p role="alert" className="text-xs text-destructive">Could not load comment status: {error.message}</p>}
       {enqueue.error && <p role="alert" className="text-xs text-destructive">{enqueue.error.message}</p>}
       {data?.enabled && realPosts.map((post) => {
         const state = states.get(post.id);
@@ -226,26 +201,51 @@ export function PersistentCommentsPanel({ posts }: { posts: PostViewModel[] }) {
               <div className="flex flex-wrap gap-2 justify-between items-center">
                 <div className="min-w-0 flex-1">
                   <p className="text-sm line-clamp-1">{post.caption || post.providerPostId}</p>
-                  <p className="text-xs text-muted-foreground">{state?.status === "completed" && job?.sync_mode === "window" ? "Bounded refresh completed" : state ? STATUS_LABEL[state.status] : "Status unavailable"}{job ? " · " + job.pages_fetched + " API pages · " + job.comments_fetched + " observations" : ""}</p>
-                  {job?.comments_new != null && (
-                    <p className="text-xs text-muted-foreground">New: {job.comments_new} · changed: {job.comments_changed} · unchanged: {job.comments_unchanged}</p>
-                  )}
-                  {state?.last_success_at && <p className="text-xs text-muted-foreground">Last completed historical retrieval: {new Date(state.last_success_at).toLocaleString()}</p>}
-                  {state?.last_window_success_at && <p className="text-xs text-muted-foreground">Last bounded refresh: {new Date(state.last_window_success_at).toLocaleString()}</p>}
-                  {job?.sync_mode === "window" && <p className="text-xs text-muted-foreground">Limited provider-order coverage, not a complete change feed. Absence never means deletion.</p>}
-                  {state?.schedule?.enabled && <p className="text-xs text-muted-foreground">Scheduled bounded refresh every {state.schedule.interval_minutes} min · next due {new Date(state.schedule.next_due_at).toLocaleString()}</p>}
+                  <p className="text-xs text-muted-foreground">{preparationLabel(state)}</p>
+                  {state?.schedule?.enabled && <p className="text-xs text-muted-foreground">Automatic limited updates enabled</p>}
                   {state?.last_error && <p role="alert" className="text-xs text-destructive">{state.last_error}</p>}
+                  {advanced && <>
+                    {job && <p className="text-xs text-muted-foreground">{job.sync_mode} · {job.pages_fetched} API pages · {job.comments_fetched} observations · {job.coverage ?? "unknown coverage"}</p>}
+                    {job?.comments_new != null && <p className="text-xs text-muted-foreground">New: {job.comments_new} · changed: {job.comments_changed} · unchanged: {job.comments_unchanged}</p>}
+                    {state?.last_success_at && <p className="text-xs text-muted-foreground">Last historical retrieval: {new Date(state.last_success_at).toLocaleString()}</p>}
+                    {state?.last_window_success_at && <p className="text-xs text-muted-foreground">Last bounded refresh: {new Date(state.last_window_success_at).toLocaleString()}</p>}
+                    {state?.schedule?.enabled && <p className="text-xs text-muted-foreground">Every {state.schedule.interval_minutes} min · next due {new Date(state.schedule.next_due_at).toLocaleString()}</p>}
+                  </>}
                 </div>
-                {(data.scheduler_enabled && state?.last_success_at || state?.schedule?.enabled) && <Button size="sm" variant="outline" disabled={scheduleMutation.isPending}
+                {advanced && (data.scheduler_enabled && state?.last_success_at || state?.schedule?.enabled) && <Button size="sm" variant="outline" disabled={scheduleMutation.isPending}
                   onClick={() => scheduleMutation.mutate({ id: post.id, enabled: !state?.schedule?.enabled })}>{state?.schedule?.enabled ? "Disable schedule" : "Enable hourly refresh"}</Button>}
-                <Button variant={activeId === post.id ? "secondary" : "outline"} size="sm"
-                  aria-pressed={activeId === post.id} onClick={() => setSelected(post.id)}>View saved comments</Button>
+                <Button variant="outline" size="sm" aria-expanded={activeId === post.id}
+                  onClick={() => setSelected(activeId === post.id ? null : post.id)}>{activeId === post.id ? "Hide comments" : "View comments"}</Button>
               </div>
-              {activeId === post.id && <SavedCommentBrowser key={post.id} postId={post.id} state={state} />}
+              {activeId === post.id && <SavedCommentBrowser key={post.id} postId={post.id} state={state} advanced={advanced} />}
             </CardContent>
           </Card>
         );
       })}
+      <div className="border-t pt-2">
+        <Button size="sm" variant="ghost" aria-expanded={advanced} onClick={() => {setAdvanced(value=>!value);setConfirmRefresh(false);}}>
+          {advanced ? "Hide advanced options" : "Advanced options"}
+        </Button>
+        {advanced && <div className="space-y-2 mt-2">
+          <p className="text-xs text-muted-foreground">Diagnostic controls for limited provider-order updates and full history. A limited check can miss changes; absence does not prove deletion. These actions do not run AI.</p>
+          <div className="flex flex-wrap gap-2">
+            <Button size="sm" variant="outline" disabled={!data?.enabled || enqueue.isPending || !notImported.length}
+              onClick={() => enqueue.mutate({ postIds: notImported, mode: "history" })}>Import new selections ({notImported.length})</Button>
+            <Button size="sm" variant="outline" disabled={!data?.window_enabled || enqueue.isPending || !windowIds.length}
+              onClick={() => enqueue.mutate({ postIds: windowIds, mode: "window" })}>Refresh bounded window ({windowIds.length})</Button>
+            <Button size="sm" variant="outline" disabled={!data?.enabled || enqueue.isPending || !refreshable.length}
+              onClick={() => setConfirmRefresh(value => !value)}>Refresh history ({refreshable.length})</Button>
+          </div>
+          {confirmRefresh && <div className="border rounded-md p-3 space-y-2">
+            <p className="text-xs">Request another full historical retrieval for {refreshable.length} post(s)? This may be expensive on large posts.</p>
+            <div className="flex gap-2">
+              <Button size="sm" disabled={enqueue.isPending || !refreshable.length} onClick={() => enqueue.mutate({postIds:refreshable,mode:"history"})}>Confirm historical refresh</Button>
+              <Button size="sm" variant="ghost" onClick={() => setConfirmRefresh(false)}>Cancel</Button>
+            </div>
+          </div>}
+          {scheduleMutation.error && <p role="alert" className="text-xs text-destructive">{scheduleMutation.error.message}</p>}
+        </div>}
+      </div>
     </section>
   );
 }

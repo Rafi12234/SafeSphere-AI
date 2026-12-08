@@ -39,6 +39,8 @@ export default function PostsPage() {
   const [showLiveDiagnostic, setShowLiveDiagnostic] = useState(false);
 
   const posts = data?.posts || [];
+  const selectedPosts = posts.filter(post=>selectedIds.includes(post.id));
+  const selectedPageIds = selectedPosts.map(post=>post.id);
   const page = data?.page;
   const total = data?.total || 0;
 
@@ -49,7 +51,7 @@ export default function PostsPage() {
   }
 
   function toggleSelectAll() {
-    if (selectedIds.length === posts.length && posts.length > 0) {
+    if (selectedPageIds.length === posts.length && posts.length > 0) {
       setSelectedIds([]);
     } else {
       setSelectedIds(posts.map((p) => p.id));
@@ -73,11 +75,11 @@ export default function PostsPage() {
   }
 
   async function handleStartScan() {
-    if (selectedIds.length === 0) return;
+    if (!page?.isDemo || selectedPageIds.length === 0) return;
     try {
-      const res = await createScanMutation.mutateAsync(selectedIds);
+      const res = await createScanMutation.mutateAsync(selectedPageIds);
       toast.success("Simulated scan started", {
-        description: `Preparing fictional demo findings for ${selectedIds.length} selected post(s).`,
+        description: `Preparing fictional demo findings for ${selectedPageIds.length} selected post(s).`,
       });
       router.push(`/scans/${res.id}`);
     } catch (err: any) {
@@ -87,7 +89,7 @@ export default function PostsPage() {
     }
   }
 
-  const isAllSelected = posts.length > 0 && selectedIds.length === posts.length;
+  const isAllSelected = posts.length > 0 && selectedPageIds.length === posts.length;
 
   return (
     <AppShell title="Facebook Page Posts">
@@ -107,7 +109,7 @@ export default function PostsPage() {
               )}
             </div>
             <p className="text-xs text-muted-foreground mt-0.5">
-              View published Page posts and retrieve their real Facebook comments. The separate AI scan remains a fictional demonstration.
+              Select a post to prepare and view its comments. Real AI analysis is coming later.
             </p>
           </div>
 
@@ -173,6 +175,10 @@ export default function PostsPage() {
               </Link>
             </div>
           </Card>
+        )}
+
+        {page && !page.isDemo && selectedPosts.length > 0 && (
+          <PersistentCommentsPanel key={page.id} posts={selectedPosts} />
         )}
 
         {/* Posts Grid */}
@@ -266,12 +272,7 @@ export default function PostsPage() {
           </div>
         )}
 
-        {/* Saved data is the primary comment view. No Meta request on selection. */}
-        {page && selectedIds.length > 0 && (
-          <PersistentCommentsPanel posts={posts.filter((post) => selectedIds.includes(post.id))} />
-        )}
-
-        {page && !page.isDemo && selectedIds.length > 0 && (
+        {page && !page.isDemo && selectedPosts.length > 0 && (
           <section className="space-y-2 rounded-md border p-3" aria-label="Advanced Facebook diagnostic">
             <Button type="button" size="sm" variant="ghost"
               aria-expanded={showLiveDiagnostic}
@@ -284,7 +285,7 @@ export default function PostsPage() {
                   Diagnostic only: explicitly requesting a live page contacts Meta. Results are not saved.
                   Use the stored comments panel for normal work.
                 </p>
-                <SelectedPostComments posts={posts.filter((post) => selectedIds.includes(post.id))} diagnosticOnly />
+                <SelectedPostComments posts={selectedPosts} diagnosticOnly />
               </>
             )}
           </section>
@@ -321,7 +322,7 @@ export default function PostsPage() {
                 size="sm"
                 variant="outline"
                 disabled={offset === 0}
-                onClick={() => setOffset((prev) => Math.max(0, prev - limit))}
+                onClick={() => { setSelectedIds([]); setOffset((prev) => Math.max(0, prev - limit)); }}
               >
                 Previous
               </Button>
@@ -329,7 +330,7 @@ export default function PostsPage() {
                 size="sm"
                 variant="outline"
                 disabled={offset + limit >= total}
-                onClick={() => setOffset((prev) => prev + limit)}
+                onClick={() => { setSelectedIds([]); setOffset((prev) => prev + limit); }}
               >
                 Next
               </Button>
@@ -338,13 +339,13 @@ export default function PostsPage() {
         )}
 
         {/* Sticky Selected-Count Bottom Bar */}
-        {selectedIds.length > 0 && (
+        {selectedPosts.length > 0 && (
           <div className="fixed bottom-6 inset-x-0 z-40 px-4">
             <div className="max-w-xl mx-auto rounded-lg border border-border bg-card/95 backdrop-blur-md p-3.5 shadow-lg flex items-center justify-between gap-4">
               <div className="flex items-center gap-2 pl-2">
                 <span className="flex size-2 rounded-full bg-primary animate-pulse" />
                 <span className="text-sm font-semibold text-foreground">
-                  {selectedIds.length} post{selectedIds.length > 1 ? "s" : ""} selected
+                  {selectedPosts.length} post{selectedPosts.length > 1 ? "s" : ""} selected
                 </span>
               </div>
 
@@ -357,16 +358,16 @@ export default function PostsPage() {
                 >
                   Clear
                 </Button>
-                <Button
-                  size="default"
-                  variant="default"
-                  onClick={handleStartScan}
-                  disabled={createScanMutation.isPending}
-                  className="gap-2"
-                >
-                  <Play className="size-3.5 fill-current" />
-                  {createScanMutation.isPending ? "Starting..." : "Demo scan"}
-                </Button>
+                {page?.isDemo ? (
+                  <Button size="default" variant="default" onClick={handleStartScan} disabled={createScanMutation.isPending} className="gap-2">
+                    <Play className="size-3.5 fill-current" />
+                    {createScanMutation.isPending ? "Starting..." : "Demo scan"}
+                  </Button>
+                ) : (
+                  <Button size="default" onClick={() => document.getElementById("selected-posts")?.scrollIntoView({block:"start",behavior:"instant"})}>
+                    View selected
+                  </Button>
+                )}
               </div>
             </div>
           </div>

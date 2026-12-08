@@ -41,7 +41,7 @@
 | SS-046 M1/M3 | TODO | 008 | Transactional outbox dispatcher, bounded separate job pools, lease fences and retry/dead-letter |
 | SS-050 M1/M2/M3 | TODO — new | 007,042,044,046 | Durable run/batch/member/stage schema; mocked modality stages, sequential historical barrier, fresh lane, retry/recovery/stale-version fencing and pause/stop; 5,302/54 fixture |
 | SS-048 M5/M1 | TODO | 008,009,050 | Precomputed unique-current/run/batch outcomes, progress/poll/SSE, coverage and reported vs observed totals |
-| SS-051 M5 | TODO — new | 009,048,050 | Simplify normal UI, move technical controls to diagnostics, single truthful preparation flow/progress; real Start Analysis only after SS-017/018 |
+| SS-051 M5 | PARTIAL — transitional preparation UI; run/barrier UI pending | 009,048,050 | Simplify normal UI, move technical controls to diagnostics, single truthful preparation flow/progress; real Start Analysis only after SS-017/018 |
 | SS-011 M2/M1 | TODO | 006–010,042,044,046,050,051 | Fault injection, throttling, tenant isolation, crash/replay, barrier/UX, baseline load |
 | SS-047 M1/M5 | TODO | 009,011 | 100K/500K/1M synthetic DB/ingest/ mock-stage benchmark, fix query plans, record environment, no real Meta load |
 
@@ -108,3 +108,5 @@ Parallel research/eval possible before runtime gates; do not enable model calls 
 4. Finish outstanding live and operational gates (author/parent permissions, actual schedule due trigger, rotation, restore, retention review), never infer external approval or AI readiness from CI. The current enabled test schedule is not changed in docs PR; target monitoring is run-owned, not normal-user schedule management.
 
 G2 progress: 2 existing tasks implemented (#18/#20); 9 remaining including new SS-050/051. G1 all eight tasks code implemented; full operational signoff pending. No code, schema or runtime configuration change in documentation revision. 
+
+Follow-up after PR #21: SS-051 transitional UI implemented before SS-050 to remove immediate user confusion; final run UI still depends on SS-050/048/017/018. No AI action exposed on real posts. Neon read-only follow-up: 7 completed jobs (4 window), 8 versioned real comments, 9 versions/outbox, one enabled schedule, no active jobs. No schema or schedule changes.
