@@ -5,13 +5,22 @@ Additional Phase 2-5 models will be mapped as needed; this module NEVER creates 
 from datetime import datetime
 from uuid import UUID
 
-from sqlalchemy import Boolean, DateTime, ForeignKey, ForeignKeyConstraint, PrimaryKeyConstraint, String, Text, func
+from sqlalchemy import Integer, Boolean, DateTime, ForeignKey, ForeignKeyConstraint, PrimaryKeyConstraint, String, Text, func
 from sqlalchemy.dialects.postgresql import UUID as PG_UUID
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column
 
 
 class Base(DeclarativeBase):
     pass
+
+
+class AuthSession(Base):
+    __tablename__ = "auth_sessions"
+    id: Mapped[UUID] = mapped_column(PG_UUID(as_uuid=True), primary_key=True)
+    user_id: Mapped[UUID] = mapped_column(PG_UUID(as_uuid=True), ForeignKey("users.id", ondelete="CASCADE"), nullable=False)
+    expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    revoked_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, server_default=func.now())
 
 
 class User(Base):
@@ -86,6 +95,7 @@ class SocialConnection(Base):
     is_demo: Mapped[bool] = mapped_column(Boolean, nullable=False, server_default="false")
     granted_scopes: Mapped[list[str]] = mapped_column(ARRAY(Text), nullable=False, server_default="{}")
     capabilities: Mapped[dict[str, Any]] = mapped_column(JSONB, nullable=False, server_default="{}")
+    retention_days: Mapped[int | None] = mapped_column(Integer)
     encrypted_token: Mapped[str | None] = mapped_column(Text)
     token_expires_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     last_synced_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))

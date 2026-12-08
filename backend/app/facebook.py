@@ -31,7 +31,8 @@ from .facebook_service import (
     new_state,
     require_facebook_setup,
 )
-from .models import AuditLog, OAuthState, SocialConnection, Workspace
+from .models import AuditLog, OAuthState, SocialConnection, Workspace, CommentIngestionJob
+from .comment_versions import sync_state
 
 router = APIRouter(prefix="/facebook", tags=["facebook"])
 SessionDep = Annotated[Session, Depends(get_db)]
@@ -78,6 +79,23 @@ def _audit(db: Session, workspace_id: UUID, user_id: UUID, event: str, connectio
         object_id=connection_id,
         metadata_json={},
     ))
+
+
+def cancel_connection_jobs(db, workspace_id, connection_id, now):
+    # Lock jobs before connection update, matching the worker's job->connection order.
+    jobs = db.scalars(select(CommentIngestionJob).where(
+        CommentIngestionJob.workspace_id == workspace_id,
+        CommentIngestionJob.connection_id == connection_id,
+        CommentIngestionJob.status.in_(("pending", "running", "retry")),
+    ).order_by(CommentIngestionJob.id).with_for_update()).all()
+    for job in jobs:
+        job.status = "cancelled"
+        job.lease_owner = None
+        job.lease_until = None
+        job.next_cursor = None
+        job.last_error = "Page authorization revoked"
+        job.finished_at = job.updated_at = now
+        sync_state(db, job, now)
 
 
 def _connection_json(connection: SocialConnection) -> dict:
@@ -184,6 +202,7 @@ def facebook_callback(
         # longer usable through our app; erase its local credential.
         for row in existing_rows:
             if row.provider_account_id not in approved_ids and not row.is_demo and row.status == "connected":
+                cancel_connection_jobs(db, workspace_id, row.id, datetime.now(timezone.utc))
                 row.status = "reauth_required"
                 row.encrypted_token = None
                 row.capabilities = {**(row.capabilities or {}), "selected": False}
@@ -282,6 +301,7 @@ def disconnect_facebook_page(
     ))
     if row is None:
         raise HTTPException(404, "Facebook Page connection not found")
+    cancel_connection_jobs(db, workspace_id, row.id, datetime.now(timezone.utc))
     row.encrypted_token = None  # Local disconnect; user may separately revoke in Facebook.
     row.status = "disconnected"
     row.granted_scopes = []
