@@ -18,9 +18,10 @@ type CommentContentProps = {
   message: string | null;
   attachment?: CommentAttachmentData | null;
   permalink?: string | null;
+  stored?: boolean;
 };
 
-function AttachmentPreview({ attachment }: { attachment: CommentAttachmentData }) {
+function AttachmentPreview({ attachment, stored }: { attachment: CommentAttachmentData; stored?: boolean }) {
   const [failed, setFailed] = useState(false);
   const [videoError, setVideoError] = useState<number | null>(null);
   const [gifFailed, setGifFailed] = useState(false);
@@ -44,7 +45,7 @@ function AttachmentPreview({ attachment }: { attachment: CommentAttachmentData }
         // eslint-disable-next-line @next/next/no-img-element -- signed provider URLs expire and must not be optimized/cached by Next
         <img src={imageUrl} alt={label + " from Facebook comment"} loading="lazy" referrerPolicy="no-referrer" className="max-h-80 max-w-full rounded-md border object-contain" onError={() => { if (type === "gif" && source && source !== preview && !gifFailed && preview) setGifFailed(true); else setFailed(true); }} />
       ) : (
-        <p className="text-xs text-muted-foreground">Media preview unavailable or expired. Refresh comments or open the original comment.</p>
+        <p className="text-xs text-muted-foreground">Media preview unavailable or expired. {stored ? "Open the original comment; refreshing saved rows does not renew Meta URLs." : "Refresh the live page or open the original comment."}</p>
       )}
       {type === "video" && source && (
         <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
@@ -55,7 +56,7 @@ function AttachmentPreview({ attachment }: { attachment: CommentAttachmentData }
         </div>
       )}
       {type === "video" && videoError !== null && (
-        <p role="status" className="text-xs text-muted-foreground">{videoErrorMessage} (Media error {videoError}). Refresh live comments for a new source URL.</p>
+        <p role="status" className="text-xs text-muted-foreground">{videoErrorMessage} (Media error {videoError}). {stored ? "The stored source may have expired. Open the original or explicitly refresh authorized history." : "Refresh the live page for a new source URL."}</p>
       )}
       {type === "video" && !source && (
         <p className="text-xs text-muted-foreground">Meta did not provide a usable direct video URL. Only the preview and original attachment can be shown.</p>
@@ -67,12 +68,12 @@ function AttachmentPreview({ attachment }: { attachment: CommentAttachmentData }
   );
 }
 
-export function CommentContent({ message, attachment, permalink }: CommentContentProps) {
+export function CommentContent({ message, attachment, permalink, stored }: CommentContentProps) {
   return (
     <>
       {message?.trim() ? <p className="text-sm mt-1 whitespace-pre-wrap break-words">{message}</p> :
         !attachment && <p className="text-sm mt-1 text-muted-foreground">[No accessible text or attachment]</p>}
-      {attachment && <AttachmentPreview key={(attachment.playback_url || attachment.source_url || "") + (attachment.preview_url || "")} attachment={attachment} />}
+      {attachment && <AttachmentPreview key={(attachment.playback_url || attachment.source_url || "") + (attachment.preview_url || "")} attachment={attachment} stored={stored} />}
       {permalink && <a href={permalink} target="_blank" rel="noopener noreferrer" className="block mt-2 text-xs underline underline-offset-2">View original Facebook comment</a>}
     </>
   );

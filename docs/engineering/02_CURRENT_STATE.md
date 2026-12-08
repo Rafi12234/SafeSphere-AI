@@ -48,3 +48,5 @@ Implement [SS-002–005 then SS-006–011](16_IMPLEMENTATION_PLAN.md). Existing 
 
 ## 2026-12-08 update
 Local SS-002 preflight and worker startup verified (PR #13); enabled flag and completed ingestion verified by Neon: 1 completed job, 7 real comments, 0 duplicate groups, 3 attachment records, 7 author links and permalinks. User confirmed saved viewer after refresh; no second live job independently observed. SS-008 adds 0004 versioning/state/outbox in code; production remains 0003 until reviewed manual migration and smoke. No hosted worker or public release verified.
+
+SS-009 code: primary saved comments, scoped selected-post status, chronological media filter and bounded pagination; live diagnostic explicit and bounded. Requires 0004 and 0005 manual migrations; not independently verified in user's browser yet. Meta historical refresh remains explicit until incremental sync.

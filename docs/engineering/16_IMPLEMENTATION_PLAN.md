@@ -23,7 +23,7 @@
 | SS-004 M2 | VERIFIED initial local ingestion; repeat job not independently observed, CI replay tested | 003 | Enqueue real Page comments, verify DB counts/IDs/text/media metadata; repeat no duplicates; crash/resume |
 | SS-005 M5 | VERIFIED local saved viewer/reload per user; error-state E2E pending | 004 | Saved viewer/status works after reload, errors/partial visible; no Meta calls on stored read |
 | SS-008 M1/M2 | CODED — CI and live migration/parent field smoke required | 004 | Versioned comments, sync state, parent refs, content fingerprints, distinct counters, scoped keys, outbox and reviewed DDL |
-| SS-009 M5 | TODO | 005,008 | DB-first UI, chronological cursor/filters, bounded list/virtualization; old live viewer diagnostic |
+| SS-009 M5 | CODED — CI and live 0004/0005 migration + browser smoke pending | 005,008 | DB-first UI, chronological cursor/filters, bounded list/virtualization; old live viewer diagnostic |
 | SS-010 M1 | TODO | 008 | Authorization/CSRF/retention/revocation/deletion, secrets rotation, backup restore |
 | SS-043 M2 | TODO | 008 | Real profile metadata enrichment cache only if permitted; manual profile URL provenance, unknown IDs not linked |
 
@@ -97,3 +97,5 @@
 ### Dependency and completion policy
 
 Parallel research/eval possible before runtime gates; do not enable model calls before storage, cost, privacy and job safeguards. No public rollout before SS-040. Manual export sufficient where official submission unavailable. Architecture design complete as planning, execution not complete. Each PR must include task ID, changed files, schema/API/security/cost impacts, tests, rollout/rollback and status evidence. Update this board and change log in workflow doc. A task is not VERIFIED until relevant runtime evidence exists, not merely CI. Owner may reprioritize with recorded ADR.
+
+2026-12-08 SS-009 adds per-selected-post DB status and filter-bound chronological cursors, 50-row browser pages, explicit history refresh, diagnostic-only live viewer. CI covers no-provider DB reads, scope/revocation, ties/NULL dates, invalid cursors and bounded navigation. After merging, live DB must apply 0004 then 0005 with processes stopped; confirm browser smoke before G2.

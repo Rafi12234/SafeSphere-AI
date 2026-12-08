@@ -1,16 +1,19 @@
 """Tenant-scoped APIs for persistent real Facebook comment ingestion.
 
 API requests enqueue work and return immediately; only the separately deployed
-worker calls Meta repeatedly. GET comments uses UUID keyset pagination, never
+worker calls Meta repeatedly. GET comments uses chronological keyset pagination, never
 OFFSET or an unbounded query. Existing fictional scan endpoints remain separate.
 """
 from datetime import datetime, timezone
-from typing import Annotated
+from typing import Annotated, Literal
+import base64
+import binascii
+import json
 from uuid import UUID
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from pydantic import BaseModel, Field
-from sqlalchemy import and_, select
+from sqlalchemy import and_, select, tuple_
 from sqlalchemy.orm import Session
 
 from .config import get_settings
@@ -18,7 +21,7 @@ from .comment_versions import sync_state
 from .comments import attachment_for_view
 from .db import get_db
 from .facebook import _require_origin, _workspace_context
-from .models import AuditLog, CommentIngestionJob, SocialComment, SocialPost, Workspace
+from .models import AuditLog, CommentIngestionJob, SocialComment, SocialPost, Workspace, PostSyncState
 from .posts import _selected_connection
 
 router = APIRouter(prefix="/ingestion", tags=["comment-ingestion"])
@@ -141,35 +144,136 @@ def get_comment_ingestion_job(job_id: UUID, request: Request, db: SessionDep):
     return _job_json(job)
 
 
+ContentFilter = Literal["all", "text", "image", "gif", "video", "mixed", "unknown"]
+
+
+def _authorized_posts(db, workspace_id, post_ids):
+    connection = _selected_connection(db, workspace_id)
+    if connection is None or connection.status != "connected" or connection.is_demo or not connection.encrypted_token:
+        raise HTTPException(404, "Post not found for the active authorized Page")
+    posts = db.scalars(select(SocialPost).where(
+        SocialPost.id.in_(post_ids),
+        SocialPost.workspace_id == workspace_id,
+        SocialPost.connection_id == connection.id,
+        SocialPost.is_demo.is_(False),
+    )).all()
+    if len(posts) != len(set(post_ids)):
+        raise HTTPException(404, "Post not found for the active authorized Page")
+    return connection, posts
+
+
+def _iso(stamp):
+    return stamp.isoformat() if stamp is not None else None
+
+
+@router.get("/posts/status")
+def selected_post_ingestion_status(
+    request: Request, db: SessionDep,
+    post_ids: list[UUID] = Query(min_length=1, max_length=25),
+):
+    _, workspace_id = _workspace_context(request, db)
+    if not get_settings().comment_ingestion_enabled:
+        return {"enabled": False, "posts": []}
+    if len(set(post_ids)) != len(post_ids):
+        raise HTTPException(422, "Duplicate post IDs are not allowed")
+    connection, _ = _authorized_posts(db, workspace_id, post_ids)
+    rows = db.execute(
+        select(PostSyncState, CommentIngestionJob)
+        .outerjoin(CommentIngestionJob, and_(
+            CommentIngestionJob.id == PostSyncState.last_job_id,
+            CommentIngestionJob.workspace_id == PostSyncState.workspace_id,
+            CommentIngestionJob.connection_id == PostSyncState.connection_id,
+            CommentIngestionJob.post_id == PostSyncState.post_id,
+        ))
+        .where(PostSyncState.workspace_id == workspace_id,
+               PostSyncState.connection_id == connection.id,
+               PostSyncState.post_id.in_(post_ids))
+    ).all()
+    by_post = {state.post_id: (state, job) for state, job in rows}
+    result = []
+    for post_id in post_ids:
+        state, job = by_post.get(post_id, (None, None))
+        result.append({
+            "post_id": str(post_id),
+            "status": state.status if state else "not_imported",
+            "last_checkpoint_at": _iso(state.last_checkpoint_at) if state else None,
+            "last_success_at": _iso(state.last_success_at) if state else None,
+            "last_error": state.last_error if state else None,
+            "job": _job_json(job) if job else None,
+        })
+    return {"enabled": True, "posts": result}
+
+
+def _encode_cursor(row, post_id, content_type):
+    payload = [1, str(post_id), content_type, _iso(row.published_at), str(row.id)]
+    return base64.urlsafe_b64encode(json.dumps(payload, separators=(",", ":")).encode()).decode().rstrip("=")
+
+
+def _decode_cursor(cursor, post_id, content_type):
+    try:
+        payload = json.loads(base64.b64decode(cursor + "=" * (-len(cursor) % 4), altchars=b"-_", validate=True))
+        if not isinstance(payload, list) or len(payload) != 5 or payload[:3] != [1, str(post_id), content_type]:
+            raise ValueError
+        stamp = datetime.fromisoformat(payload[3]) if payload[3] is not None else None
+        if stamp is not None and stamp.tzinfo is None:
+            raise ValueError
+        return stamp, UUID(payload[4])
+    except (ValueError, TypeError, AttributeError, UnicodeError, OverflowError, binascii.Error):
+        raise HTTPException(422, "Invalid comment cursor; refresh the stored list") from None
+
+
+def _timeline_page(db, criteria, limit, position):
+    # Use the timeline index. A second bounded query crosses into NULL dates;
+    # no unbounded OFFSET and no OR predicate over the entire historical tail.
+    ordered = select(SocialComment).where(*criteria).order_by(
+        SocialComment.published_at.desc().nullslast(), SocialComment.id.desc()
+    )
+    if position is None:
+        return db.scalars(ordered.limit(limit)).all()
+    stamp, ident = position
+    if stamp is None:
+        return db.scalars(ordered.where(SocialComment.published_at.is_(None), SocialComment.id < ident).limit(limit)).all()
+    rows = db.scalars(ordered.where(
+        SocialComment.published_at.is_not(None),
+        tuple_(SocialComment.published_at, SocialComment.id) < tuple_(stamp, ident),
+    ).limit(limit)).all()
+    if len(rows) < limit:
+        rows += db.scalars(ordered.where(SocialComment.published_at.is_(None)).limit(limit - len(rows))).all()
+    return rows
+
+
 @router.get("/posts/{post_id}/comments")
 def list_stored_comments(
     post_id: UUID, request: Request, db: SessionDep,
     limit: int = Query(default=50, ge=1, le=100),
+    cursor: str | None = Query(default=None, min_length=1, max_length=512),
+    content_type: ContentFilter = Query(default="all"),
     after_id: UUID | None = Query(default=None),
 ):
     _, workspace_id = _workspace_context(request, db)
-    if not get_settings().comment_ingestion_enabled:
-        return {"comments": [], "has_more": False, "next_after_id": None, "enabled": False}
-    post = db.scalar(select(SocialPost.id).where(
-        SocialPost.id == post_id,
-        SocialPost.workspace_id == workspace_id,
-        SocialPost.is_demo.is_(False),
-    ))
-    if post is None:
-        raise HTTPException(404, "Post not found in this workspace")
-
+    settings = get_settings()
+    if not settings.comment_ingestion_enabled:
+        return {"comments": [], "has_more": False, "next_cursor": None, "next_after_id": None, "enabled": False}
+    connection, _ = _authorized_posts(db, workspace_id, [post_id])
     criteria = [
         SocialComment.workspace_id == workspace_id,
+        SocialComment.connection_id == connection.id,
         SocialComment.post_id == post_id,
         SocialComment.is_demo.is_(False),
     ]
+    if content_type != "all":
+        criteria.append(SocialComment.content_type == content_type)
+    if cursor and after_id:
+        raise HTTPException(422, "Supply only one comment cursor")
+    position = _decode_cursor(cursor, post_id, content_type) if cursor else None
     if after_id is not None:
-        criteria.append(SocialComment.id > after_id)
-    rows = db.scalars(
-        select(SocialComment).where(*criteria)
-        .order_by(SocialComment.id.asc())
-        .limit(limit + 1)
-    ).all()
+        # Legacy UUID clients may continue paging in the new timeline order,
+        # but the anchor must exist in exactly the authorized filtered scope.
+        anchor = db.scalar(select(SocialComment).where(*criteria, SocialComment.id == after_id))
+        if anchor is None:
+            raise HTTPException(422, "Comment cursor is no longer available; refresh the stored list")
+        position = (anchor.published_at, anchor.id)
+    rows = _timeline_page(db, criteria, limit + 1, position)
     has_more = len(rows) > limit
     visible = rows[:limit]
     return {
@@ -179,14 +283,16 @@ def list_stored_comments(
             "id": str(comment.id),
             "message": comment.comment_text,
             "content_type": comment.content_type,
-            "attachment": attachment_for_view(comment.attachment_metadata, get_settings(), workspace_id, comment.connection_id, comment.post_id),
+            "attachment": attachment_for_view(comment.attachment_metadata, settings, workspace_id, comment.connection_id, comment.post_id),
             "permalink": comment.permalink,
             "author_name": comment.author_display_name,
-            "created_time": comment.published_at.isoformat() if comment.published_at else None,
+            "created_time": _iso(comment.published_at),
             "provider_comment_id": comment.provider_comment_id,
             "content_version": comment.current_version,
+            "source_status": comment.source_status,
             "parent_comment_id": str(comment.parent_comment_id) if comment.parent_comment_id else None,
         } for comment in visible],
         "has_more": has_more,
+        "next_cursor": _encode_cursor(visible[-1], post_id, content_type) if has_more and visible else None,
         "next_after_id": str(visible[-1].id) if has_more and visible else None,
     }

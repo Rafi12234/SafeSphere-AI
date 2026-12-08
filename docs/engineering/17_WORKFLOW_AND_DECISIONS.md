@@ -61,3 +61,5 @@ ID, owner, dependency/status, problem and non-goals, inspected source/commit, AP
 - 2026-12-08: SS-002 read-only worker preflight, explicit disabled-by-default environment example and readiness tests added; live local/deployed worker activation remains pending. No production schema/flag changes.
 
 - 2026-12-08: local worker and saved comment reload verified; Neon 1 completed job, 7 real comments, 0 duplicate groups. SS-008 code and additive 0004 DDL, versions, scoped outbox and sync state; runtime migration and parent capability test pending. No production writes in this PR.
+
+- 2026-12-08: SS-009 database-first viewer, scoped status/timeline endpoints and 0005 filter index, bounded frontend navigation tests and disposable DB no-provider/authorization tests. Live migrations/browser smoke pending; no production writes in PR.
