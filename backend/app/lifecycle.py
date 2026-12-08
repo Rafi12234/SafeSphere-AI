@@ -131,6 +131,7 @@ def complete_local_deletion(connection_id: UUID, request_id: UUID, payload: Purg
         OR EXISTS (SELECT 1 FROM scan_findings WHERE workspace_id=:w AND comment_id IN (""" + comment_scope + """))
         OR EXISTS (SELECT 1 FROM moderation_actions WHERE workspace_id=:w AND comment_id IN (""" + comment_scope + """))
         OR EXISTS (SELECT 1 FROM incidents WHERE workspace_id=:w AND connection_id=:c AND NOT is_demo)
+        OR EXISTS (SELECT 1 FROM analysis_batches WHERE workspace_id=:w AND connection_id=:c)
     """), params).scalar_one()
     if dependencies:
         raise HTTPException(409, "Dependent evidence, media or analysis requires privacy operator review")

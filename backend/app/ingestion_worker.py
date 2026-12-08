@@ -32,7 +32,7 @@ from .models import CommentIngestionJob, SocialAuthor, SocialComment, SocialConn
 from .comment_versions import persist_page, sync_state
 from .batch_boundary import open_batch, advance_preparation, _try_close
 from .reconciliation import enqueue_due
-from .models import PostSyncSchedule
+from .models import PostSyncSchedule, Workspace
 from .posts_service import decrypt_page_token
 
 log = logging.getLogger("safesphere.ingestion")
@@ -97,6 +97,11 @@ def _source_for_job(engine, job_id: UUID) -> tuple[str, str, str | None, str]:
             or post.connection_id != job.connection_id or post.is_demo
         ):
             raise ConnectionUnavailable("Facebook Page disconnected or post is unavailable")
+        if job.execution_kind == "analysis":
+            workspace = db.get(Workspace, job.workspace_id)
+            if (workspace is None or workspace.status != "active" or not (connection.capabilities or {}).get("selected")
+                    or "pages_read_user_content" not in (connection.granted_scopes or [])):
+                raise ConnectionUnavailable("Analysis Page authorization unavailable")
         return post.provider_post_id, connection.encrypted_token, job.next_cursor, connection.provider_account_id
 
 
@@ -158,7 +163,10 @@ def _commit_page(engine, job_id: UUID, owner: str, page: dict, credential: str) 
 
         connection = db.scalar(select(SocialConnection).where(SocialConnection.id == job.connection_id).with_for_update())
         checkpoint = False
-        if (connection is None or connection.status != "connected" or not connection.encrypted_token
+        analysis_scope_invalid = job.execution_kind == "analysis" and (connection is None
+            or not (connection.capabilities or {}).get("selected")
+            or "pages_read_user_content" not in (connection.granted_scopes or []))
+        if (analysis_scope_invalid or connection is None or connection.status != "connected" or not connection.encrypted_token
                 or connection.is_demo or connection.workspace_id != job.workspace_id or connection.encrypted_token != credential):
             job.status = "cancelled"
             job.coverage = "incomplete"

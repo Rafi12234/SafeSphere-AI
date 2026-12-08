@@ -13,7 +13,7 @@ from uuid import uuid4
 from sqlalchemy import select, text
 from sqlalchemy.orm import Session
 from .comment_versions import sync_state
-from .models import CommentIngestionJob, SocialConnection
+from .models import CommentIngestionJob, SocialConnection, Workspace
 
 ACTIVE_JOB_STATUSES = ("pending","running","retry","awaiting_analysis")
 TERMINAL_STAGE = ("succeeded","reused","partial","failed","unavailable")
@@ -34,7 +34,7 @@ def required_stages(snapshot):
             stages.append(kind)
         else:
             # Unknown attachment is an explicit coverage gap, not text-only success.
-            stages.append("fusion")
+            stages.append("unknown_media")
     if len(stages)>1 and "fusion" not in stages:
         stages.append("fusion")
     return tuple(stages)
@@ -54,13 +54,14 @@ def open_batch(db, job, members, now):
     for comment_id,version,snapshot in members:
         stages=required_stages(snapshot)
         member_rows.append({**scope,"b":batch_id,"id":comment_id,"v":version,"outcome":"pending" if stages else "unavailable"})
-        stage_rows.extend({"b":batch_id,"id":comment_id,"v":version,"stage":stage} for stage in stages)
+        stage_rows.extend({"b":batch_id,"id":comment_id,"v":version,"stage":stage,
+                           "status":"unavailable" if stage=="unknown_media" else "pending"} for stage in stages)
     if member_rows:
         db.execute(text("""INSERT INTO analysis_batch_members(batch_id,workspace_id,connection_id,post_id,comment_id,content_version,outcome)
             VALUES (:b,:w,:c,:p,:id,:v,:outcome)"""),member_rows)
     if stage_rows:
-        db.execute(text("""INSERT INTO analysis_batch_stages(batch_id,comment_id,content_version,stage)
-            VALUES (:b,:id,:v,:stage)"""),stage_rows)
+        db.execute(text("""INSERT INTO analysis_batch_stages(batch_id,comment_id,content_version,stage,status)
+            VALUES (:b,:id,:v,:stage,:status)"""),stage_rows)
     job.status="awaiting_analysis"
 
 
@@ -146,8 +147,11 @@ def release_ready_batch(engine, job_id, *, max_pages=20000):
         if job is None or job.execution_kind!="analysis" or job.status!="awaiting_analysis":
             return False
         connection=db.scalar(select(SocialConnection).where(SocialConnection.id==job.connection_id).with_for_update())
-        if (connection is None or connection.workspace_id!=job.workspace_id or connection.is_demo
-                or connection.status!="connected" or not connection.encrypted_token):
+        workspace=db.get(Workspace,job.workspace_id)
+        if (workspace is None or workspace.status!="active" or connection is None or connection.workspace_id!=job.workspace_id or connection.is_demo
+                or connection.status!="connected" or not connection.encrypted_token
+                or not (connection.capabilities or {}).get("selected")
+                or "pages_read_user_content" not in (connection.granted_scopes or [])):
             return False
         if not _try_close(db,job,now,max_pages):
             return False

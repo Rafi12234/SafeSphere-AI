@@ -42,7 +42,7 @@ CREATE TABLE analysis_batch_stages (
  batch_id uuid NOT NULL,
  comment_id uuid NOT NULL,
  content_version bigint NOT NULL,
- stage text NOT NULL CHECK (stage IN ('text','image','gif','video','fusion')),
+ stage text NOT NULL CHECK (stage IN ('text','image','gif','video','fusion','unknown_media')),
  status text NOT NULL DEFAULT 'pending' CHECK (status IN ('pending','running','retry','succeeded','reused','partial','failed','unavailable')),
  PRIMARY KEY (batch_id,comment_id,content_version,stage),
  FOREIGN KEY (batch_id,comment_id,content_version) REFERENCES analysis_batch_members(batch_id,comment_id,content_version) ON DELETE CASCADE

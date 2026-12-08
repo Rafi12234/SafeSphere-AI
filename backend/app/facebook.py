@@ -88,9 +88,10 @@ def cancel_connection_jobs(db, workspace_id, connection_id, now):
     jobs = db.scalars(select(CommentIngestionJob).where(
         CommentIngestionJob.workspace_id == workspace_id,
         CommentIngestionJob.connection_id == connection_id,
-        CommentIngestionJob.status.in_(("pending", "running", "retry")),
+        CommentIngestionJob.status.in_(("pending", "running", "retry", "awaiting_analysis")),
     ).order_by(CommentIngestionJob.id).with_for_update()).all()
     for job in jobs:
+        db.execute(text("UPDATE analysis_batches SET status=\'cancelled\',closed_at=:now WHERE job_id=:id AND status=\'open\'"), {"id":job.id,"now":now})
         job.status = "cancelled"
         job.coverage = "incomplete"
         job.lease_owner = None
