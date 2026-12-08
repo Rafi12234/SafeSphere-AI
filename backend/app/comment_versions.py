@@ -4,7 +4,7 @@ Only a single active history job per post is allowed. Lock existing rows before
 computing versions. Future webhook writers must use the same scope/version
 locking protocol, not overwrite these rows independently.
 """
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import datetime, timezone
 import hashlib
 import json
@@ -22,6 +22,8 @@ class PageCounts:
     new: int = 0
     changed: int = 0
     unchanged: int = 0
+    # Exact committed versions for the batch boundary, including unchanged observations.
+    members: list = field(default_factory=list)
 
     @property
     def observed(self):
@@ -85,7 +87,7 @@ def fingerprint(value):
 def sync_state(db, job, now, *, checkpoint=False):
     values = dict(post_id=job.post_id, workspace_id=job.workspace_id,
                   connection_id=job.connection_id, last_job_id=job.id,
-                  status=job.status,
+                  status="running" if job.status == "awaiting_analysis" else job.status,
                   last_error=job.last_error, updated_at=now)
     if job.sync_mode == "history":
         values["history_cursor"] = job.next_cursor
@@ -116,6 +118,8 @@ def persist_page(db, job, comments, now):
     # Only the bounded page is resident; do not query/count the entire post.
     unique = {r["id"]: r for r in comments if isinstance(r, dict)
               and isinstance(r.get("id"), str) and 0 < len(r["id"]) <= 128}
+    if len(comments) > 100:
+        raise ValueError("Provider page exceeds configured maximum")
     counts = PageCounts()
     if not unique:
         return counts
@@ -205,6 +209,8 @@ def persist_page(db, job, comments, now):
             if legacy:
                 events.append(dict(comment_id=row.id, content_version=row.current_version,
                                    **scope, event_type="comment.version_available"))
+
+        counts.members.append((row.id, row.current_version, snapshot(row)))
 
     db.flush()
     # Resolve both children in this page and children whose parent arrives later.

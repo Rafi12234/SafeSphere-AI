@@ -19,6 +19,7 @@ from sqlalchemy.orm import Session
 from .config import get_settings
 from .authors import author_view
 from .comment_versions import sync_state
+from .batch_boundary import ACTIVE_JOB_STATUSES
 from .reconciliation import has_history, schedule_json, scheduler_ready
 from .comments import attachment_for_view
 from .db import get_db
@@ -28,7 +29,7 @@ from .posts import _selected_connection
 
 router = APIRouter(prefix="/ingestion", tags=["comment-ingestion"])
 SessionDep = Annotated[Session, Depends(get_db)]
-ACTIVE_STATUSES = ("pending", "running", "retry")
+ACTIVE_STATUSES = ACTIVE_JOB_STATUSES
 
 
 class EnqueueInput(BaseModel):
@@ -49,6 +50,7 @@ def _job_json(job: CommentIngestionJob) -> dict:
         "post_id": str(job.post_id),
         "status": job.status,
         "sync_mode": job.sync_mode,
+        "execution_kind": job.execution_kind,
         "page_budget": job.page_budget,
         "coverage": job.coverage,
         "cursor_restarts": job.cursor_restarts,
@@ -106,6 +108,8 @@ def enqueue_comment_ingestion(payload: EnqueueInput, request: Request, db: Sessi
     created = []
     for post in posts:
         job = active.get(post.id)
+        if job is not None and job.execution_kind != "preparation":
+            raise HTTPException(409, "An analysis-controlled job already owns this post")
         if job is None:
             job = CommentIngestionJob(
                 workspace_id=workspace_id,
@@ -113,6 +117,7 @@ def enqueue_comment_ingestion(payload: EnqueueInput, request: Request, db: Sessi
                 post_id=post.id,
                 created_by=user_id,
                 status="pending",
+                execution_kind="preparation",
                 sync_mode=payload.mode,
                 page_budget=payload.page_budget if payload.mode == "window" else None,
             )

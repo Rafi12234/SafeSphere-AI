@@ -3,9 +3,10 @@ from datetime import datetime, timedelta, timezone
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 from .comment_versions import sync_state
+from .batch_boundary import ACTIVE_JOB_STATUSES
 from .models import CommentIngestionJob, PostSyncSchedule, PostSyncState, SocialConnection, SocialPost, Workspace
 
-ACTIVE = ("pending", "running", "retry")
+ACTIVE = ACTIVE_JOB_STATUSES
 
 
 def scheduler_ready(settings):
@@ -64,7 +65,7 @@ def enqueue_due(engine, settings, *, now=None):
             schedule.updated_at = now
             if active is None:
                 job = CommentIngestionJob(workspace_id=workspace_id,connection_id=conn.id,
-                    post_id=post_id,status="pending",sync_mode="window",page_budget=schedule.page_budget)
+                    post_id=post_id,status="pending",execution_kind="preparation",sync_mode="window",page_budget=schedule.page_budget)
                 db.add(job)
                 db.flush()
                 sync_state(db,job,now)

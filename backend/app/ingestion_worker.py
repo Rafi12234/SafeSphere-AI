@@ -30,6 +30,7 @@ from .db import get_engine
 from .facebook_service import MetaAPIError, require_facebook_setup
 from .models import CommentIngestionJob, SocialAuthor, SocialComment, SocialConnection, SocialPost, PostSyncState, CommentVersion, OutboxEvent
 from .comment_versions import persist_page, sync_state
+from .batch_boundary import open_batch, advance_preparation, _try_close
 from .reconciliation import enqueue_due
 from .models import PostSyncSchedule
 from .posts_service import decrypt_page_token
@@ -45,12 +46,13 @@ class ConnectionUnavailable(Exception):
     """A permanently unusable/disconnected Page; no credentials in its message."""
 
 
-def _claim_job(engine) -> tuple[UUID, str] | None:
+def _claim_job(engine, *, allow_analysis=False) -> tuple[UUID, str] | None:
     now = datetime.now(timezone.utc)
     with Session(engine) as db:
         job = db.scalar(
             select(CommentIngestionJob)
             .where(
+                CommentIngestionJob.execution_kind.in_(("preparation", "analysis") if allow_analysis else ("preparation",)),
                 or_(
                     and_(
                         CommentIngestionJob.status.in_(("pending", "retry")),
@@ -175,25 +177,13 @@ def _commit_page(engine, job_id: UUID, owner: str, page: dict, credential: str) 
             job.next_cursor = page["next_cursor"]
             job.retry_count = 0
             job.last_error = None
-            if not job.next_cursor:
-                job.status = "completed"
-                job.coverage = "exhausted"
-                job.finished_at = now
-            elif job.sync_mode == "window" and job.pages_fetched >= job.page_budget:
-                job.status = "completed"
-                job.coverage = "bounded"
-                job.next_cursor = None
-                job.finished_at = now
-            elif job.pages_fetched >= MAX_PAGES_PER_JOB:
-                job.status = "failed"
-                job.coverage = "incomplete"
-                job.last_error = "Safety limit reached; ingestion incomplete"
-                job.finished_at = now
+            if job.execution_kind == "analysis":
+                open_batch(db,job,saved.members,now)
+                # Empty/unavailable-only pages may close immediately, but never
+                # bypass a pending member or stage. No model call in transaction.
+                _try_close(db,job,now,MAX_PAGES_PER_JOB)
             else:
-                job.status = "pending"
-                # Very modest per-worker pacing. For multi-worker production,
-                # add a coordinated per-Page rate limiter using Meta usage data.
-                job.available_at = now + timedelta(milliseconds=500)
+                advance_preparation(job,now,MAX_PAGES_PER_JOB)
         job.lease_owner = None
         job.lease_until = None
         job.updated_at = now
@@ -201,9 +191,9 @@ def _commit_page(engine, job_id: UUID, owner: str, page: dict, credential: str) 
         db.commit()
 
 
-def process_one_page(engine, settings: Settings) -> bool:
+def process_one_page(engine, settings: Settings, *, allow_analysis=False) -> bool:
     """Process at most one Graph API page; True means a job was claimed."""
-    claim = _claim_job(engine)
+    claim = _claim_job(engine,allow_analysis=allow_analysis)
     if claim is None:
         return False
     job_id, owner = claim
@@ -241,11 +231,14 @@ def check_worker_ready(engine, settings: Settings) -> None:
             # A revision marker alone is insufficient: verify mapped columns
             # on the real relations used by the worker, without reading rows.
             revisions = connection.execute(text("SELECT version_num FROM alembic_version")).scalars().all()
-            if len(revisions) != 1 or revisions[0] in ("0001_baseline", "0002_comment_ingestion", "0003_comment_attachments", "0004_comment_versions", "0005_comment_filter_index", "0006_security_lifecycle", "0007_author_metadata", "0008_meta_rate_buckets"):
-                raise RuntimeError("Ingestion schema revision 0009 or compatible successor required")
+            if len(revisions) != 1 or revisions[0] in ("0001_baseline", "0002_comment_ingestion", "0003_comment_attachments", "0004_comment_versions", "0005_comment_filter_index", "0006_security_lifecycle", "0007_author_metadata", "0008_meta_rate_buckets", "0009_reconciliation"):
+                raise RuntimeError("Ingestion schema revision 0010 or compatible successor required")
             for model in (CommentIngestionJob, SocialConnection, SocialPost, SocialAuthor, SocialComment, PostSyncState, CommentVersion, OutboxEvent, PostSyncSchedule):
                 connection.execute(select(model).limit(0))
             connection.execute(text("SELECT bucket_key,scope,next_allowed_at,cooldown_until FROM meta_rate_buckets LIMIT 0"))
+            connection.execute(text("SELECT id,job_id,page_number,status,member_count FROM analysis_batches LIMIT 0"))
+            connection.execute(text("SELECT batch_id,comment_id,content_version,outcome FROM analysis_batch_members LIMIT 0"))
+            connection.execute(text("SELECT batch_id,comment_id,content_version,stage,status FROM analysis_batch_stages LIMIT 0"))
     except Exception:
         # DB exception strings can include credentials or internal addresses.
         raise RuntimeError("Ingestion database is unreachable or schema is incompatible. Verify reviewed migrations.") from None

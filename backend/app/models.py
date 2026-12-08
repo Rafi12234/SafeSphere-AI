@@ -222,6 +222,8 @@ class CommentIngestionJob(Base):
     created_by: Mapped[UUID | None] = mapped_column(PG_UUID(as_uuid=True), ForeignKey("users.id", ondelete="SET NULL"))
     status: Mapped[str] = mapped_column(Text, nullable=False, server_default="pending")
     next_cursor: Mapped[str | None] = mapped_column(Text)
+    execution_kind: Mapped[str] = mapped_column(Text, nullable=False, server_default="preparation")
+    analysis_partial: Mapped[bool] = mapped_column(Boolean, nullable=False, server_default="false")
     sync_mode: Mapped[str] = mapped_column(Text, nullable=False, server_default="history")
     page_budget: Mapped[int | None] = mapped_column(Integer)
     cursor_restarts: Mapped[int] = mapped_column(Integer, nullable=False, server_default="0")
