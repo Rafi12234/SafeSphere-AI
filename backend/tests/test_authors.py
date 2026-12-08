@@ -69,8 +69,8 @@ def test_author_cache_scope_and_manual_provenance(monkeypatch):
     assert first.json()["author"]["avatar_url"].endswith("ci.jpg")
     assert client.post(url+"/refresh",headers=headers).json()["cached"] is True
     assert calls==["98765"]
-    assert client.put(url+"/manual-profile",headers=headers,json={"url":"https://facebook.com/ci-profile"}).status_code==422
-    saved=client.put(url+"/manual-profile",headers=headers,json={"url":"https://facebook.com/ci-profile","attested":True})
+    assert client.put(url+"/manual-profile",headers=headers,json={"url":"https://facebook.com/ci.profile"}).status_code==422
+    saved=client.put(url+"/manual-profile",headers=headers,json={"url":"https://facebook.com/ci.profile","attested":True})
     assert saved.status_code==200,saved.text
     assert saved.json()["author"]["manual_profile_provenance"]=="workspace_user_supplied_unverified"
     assert client.put(url+"/manual-profile",headers=headers,json={"url":None}).json()["author"]["manual_profile_url"] is None
