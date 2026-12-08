@@ -77,7 +77,7 @@ def _claim_job(engine) -> tuple[UUID, str] | None:
         return job.id, lease_owner
 
 
-def _source_for_job(engine, job_id: UUID) -> tuple[str, str, str]:
+def _source_for_job(engine, job_id: UUID) -> tuple[str, str, str | None, str]:
     """Resolve an authorized, connected Page's post and encrypted token."""
     with Session(engine) as db:
         job = db.get(CommentIngestionJob, job_id)
@@ -93,10 +93,10 @@ def _source_for_job(engine, job_id: UUID) -> tuple[str, str, str]:
             or post.connection_id != job.connection_id or post.is_demo
         ):
             raise ConnectionUnavailable("Facebook Page disconnected or post is unavailable")
-        return post.provider_post_id, connection.encrypted_token, job.next_cursor
+        return post.provider_post_id, connection.encrypted_token, job.next_cursor, connection.provider_account_id
 
 
-def _handle_failure(engine, job_id: UUID, owner: str, reason: str, *, retryable: bool) -> None:
+def _handle_failure(engine, job_id: UUID, owner: str, reason: str, *, retryable: bool, retry_after: int = 0, local_budget: bool = False) -> None:
     # Never put provider URLs, access tokens, or raw response payloads into jobs/logs.
     now = datetime.now(timezone.utc)
     with Session(engine) as db:
@@ -105,14 +105,15 @@ def _handle_failure(engine, job_id: UUID, owner: str, reason: str, *, retryable:
         ).with_for_update())
         if job is None or job.status != "running" or job.lease_owner != owner:
             return  # Another worker reclaimed the expired lease.
-        job.retry_count += 1
+        if not local_budget:
+            job.retry_count += 1
         job.last_error = reason
         job.lease_owner = None
         job.lease_until = None
         job.updated_at = now
-        if retryable and job.retry_count <= MAX_RETRIES:
+        if retryable and (local_budget or job.retry_count <= MAX_RETRIES):
             job.status = "retry"
-            seconds = min(600, 2 ** min(job.retry_count, 9)) + random.uniform(0, 2)
+            seconds = max(retry_after, min(600, 2 ** min(job.retry_count, 9))) + random.uniform(0, 2)
             job.available_at = now + timedelta(seconds=seconds)
         else:
             job.status = "failed"
@@ -177,10 +178,10 @@ def process_one_page(engine, settings: Settings) -> bool:
         return False
     job_id, owner = claim
     try:
-        post_id, ciphertext, cursor = _source_for_job(engine, job_id)
+        post_id, ciphertext, cursor, page_id = _source_for_job(engine, job_id)
         token = decrypt_page_token(ciphertext, settings)
         with httpx.Client(timeout=15.0, follow_redirects=False) as client:
-            result = fetch_comment_batch(client, settings, post_id, token, cursor)
+            result = fetch_comment_batch(client, settings, post_id, token, cursor, page_id=page_id)
     except (ConnectionUnavailable, ValueError):
         _handle_failure(engine, job_id, owner, "Facebook Page unavailable; reconnect or reselect it", retryable=False)
     except MetaAPIError as exc:
@@ -188,6 +189,7 @@ def process_one_page(engine, settings: Settings) -> bool:
         _handle_failure(
             engine, job_id, owner, exc.detail,
             retryable=exc.status in (429, 502, 503, 504),
+            retry_after=exc.retry_after_seconds, local_budget=exc.local_budget,
         )
     except httpx.RequestError:
         _handle_failure(engine, job_id, owner, "Temporary Facebook network error", retryable=True)
@@ -207,10 +209,11 @@ def check_worker_ready(engine, settings: Settings) -> None:
             # A revision marker alone is insufficient: verify mapped columns
             # on the real relations used by the worker, without reading rows.
             revisions = connection.execute(text("SELECT version_num FROM alembic_version")).scalars().all()
-            if len(revisions) != 1 or revisions[0] in ("0001_baseline", "0002_comment_ingestion", "0003_comment_attachments", "0004_comment_versions", "0005_comment_filter_index", "0006_security_lifecycle"):
-                raise RuntimeError("Ingestion schema revision 0007 or compatible successor required")
+            if len(revisions) != 1 or revisions[0] in ("0001_baseline", "0002_comment_ingestion", "0003_comment_attachments", "0004_comment_versions", "0005_comment_filter_index", "0006_security_lifecycle", "0007_author_metadata"):
+                raise RuntimeError("Ingestion schema revision 0008 or compatible successor required")
             for model in (CommentIngestionJob, SocialConnection, SocialPost, SocialAuthor, SocialComment, PostSyncState, CommentVersion, OutboxEvent):
                 connection.execute(select(model).limit(0))
+            connection.execute(text("SELECT bucket_key,scope,next_allowed_at,cooldown_until FROM meta_rate_buckets LIMIT 0"))
     except Exception:
         # DB exception strings can include credentials or internal addresses.
         raise RuntimeError("Ingestion database is unreachable or schema is incompatible. Verify reviewed migrations.") from None

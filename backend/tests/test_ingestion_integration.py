@@ -85,7 +85,7 @@ def test_queue_resumption_deduplication_and_isolation(monkeypatch):
     assert repeated.json()["jobs"][0]["id"] == job_id
 
     calls = []
-    def fake_fetch(client_http, settings_used, post_id_graph, token, after):
+    def fake_fetch(client_http, settings_used, post_id_graph, token, after, **kwargs):
         assert post_id_graph == "123456_789012"
         assert token == "only-for-ci-test"
         calls.append(after)
@@ -237,7 +237,7 @@ def test_version_replay_signed_url_change_and_rollback(monkeypatch):
     job_id = UUID(result.json()["jobs"][0]["id"])
     engine = get_engine()
     monkeypatch.setattr(ingestion_worker, "fetch_comment_batch",
-                        lambda *args: {"comments": [first, child], "next_cursor": None})
+                        lambda *args, **kwargs: {"comments": [first, child], "next_cursor": None})
     assert ingestion_worker.process_one_page(engine, settings)
     second = {**first, "attachment": {**media, "source_url": "https://b.fbcdn.net/photo.jpg?oh=new"}}
     with Session(engine) as db:
@@ -252,7 +252,7 @@ def test_version_replay_signed_url_change_and_rollback(monkeypatch):
         assert len(rows) == 2
     replay = client.post("/ingestion/jobs", json=body, headers={"Origin": ORIGIN})
     monkeypatch.setattr(ingestion_worker, "fetch_comment_batch",
-                        lambda *args: {"comments": [second, child, {"id": "later", "message": "parent"}], "next_cursor": None})
+                        lambda *args, **kwargs: {"comments": [second, child, {"id": "later", "message": "parent"}], "next_cursor": None})
     assert ingestion_worker.process_one_page(engine, settings)
     job = client.get("/ingestion/jobs/" + replay.json()["jobs"][0]["id"]).json()
     assert (job["comments_new"], job["comments_changed"], job["comments_unchanged"]) == (1, 0, 2)
@@ -290,7 +290,7 @@ def test_stored_timeline_filters_and_scoped_status_without_provider(monkeypatch)
         {"id": "undated2", "message": "unknown time"},
     ]
     monkeypatch.setattr(ingestion_worker, "fetch_comment_batch",
-                        lambda *args: {"comments": batch, "next_cursor": None})
+                        lambda *args, **kwargs: {"comments": batch, "next_cursor": None})
     assert ingestion_worker.process_one_page(get_engine(), settings)
     def forbidden(*args, **kwargs):
         raise AssertionError("Stored data read must not call Meta")
@@ -338,3 +338,23 @@ def test_stored_timeline_filters_and_scoped_status_without_provider(monkeypatch)
     assert client.get("/ingestion/posts/status", params=[("post_ids", str(post_id))]).status_code == 404
     client.close()
     outsider.close()
+
+
+def test_local_budget_deferral_preserves_provider_retry_budget(monkeypatch):
+    settings=get_settings().model_copy(update={"comment_ingestion_enabled":True,
+        "facebook_token_encryption_key":Fernet.generate_key().decode()})
+    monkeypatch.setattr(ingestion,"get_settings",lambda:settings)
+    client,workspace=account()
+    _,post_id=fixture_page(workspace,settings)
+    job=client.post("/ingestion/jobs",json={"post_ids":[str(post_id)]},headers={"Origin":ORIGIN})
+    ident=UUID(job.json()["jobs"][0]["id"])
+    from app.facebook_service import MetaAPIError
+    def defer(*args,**kwargs):
+        raise MetaAPIError("Shared cooldown",429,retry_after_seconds=180,local_budget=True)
+    monkeypatch.setattr(ingestion_worker,"fetch_comment_batch",defer)
+    assert ingestion_worker.process_one_page(get_engine(),settings)
+    with Session(get_engine()) as db:
+        row=db.get(CommentIngestionJob,ident)
+        assert row.status=="retry" and row.retry_count==0
+        assert (row.available_at-row.updated_at).total_seconds()>=180
+    client.close()

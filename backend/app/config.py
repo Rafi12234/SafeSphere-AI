@@ -21,6 +21,9 @@ class Settings(BaseSettings):
     facebook_redirect_uri: str = "http://localhost:3000/api/facebook/callback"
     facebook_graph_version: str = "v27.0"
     facebook_token_encryption_key: str = ""
+    meta_gateway_enabled: bool = False  # Enable together on API and workers after schema/preflight.
+    meta_app_min_interval_ms: int = 250  # Local policy; not Meta's published quota.
+    meta_page_min_interval_ms: int = 1000
     facebook_author_enrichment_enabled: bool = False  # Controlled permitted tester lookup only.
     facebook_comment_parent_field_enabled: bool = False  # Opt-in after Graph field smoke test.
     facebook_mock: bool = False  # Enables a separately labeled fixture-only connection.
@@ -37,4 +40,6 @@ def get_settings() -> Settings:
         raise RuntimeError("JWT_SECRET must be at least 32 characters")
     if not (1 <= settings.session_hours <= 24):
         raise RuntimeError("SESSION_HOURS must be between 1 and 24")
+    if not (100 <= settings.meta_app_min_interval_ms <= 60000 and 100 <= settings.meta_page_min_interval_ms <= 60000):
+        raise RuntimeError("Meta request intervals must be between 100 and 60000 milliseconds")
     return settings

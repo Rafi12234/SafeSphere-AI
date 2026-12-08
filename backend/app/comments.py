@@ -160,7 +160,7 @@ def _comment_record(value: object) -> dict | None:
 
 
 def fetch_comment_batch(
-    client: httpx.Client, settings, post_id: str, token: str, after: str | None = None,
+    client: httpx.Client, settings, post_id: str, token: str, after: str | None = None, *, page_id: str | None = None,
 ) -> dict:
     # post_id comes from our own SocialPost row, not an arbitrary Graph path.
     # A Page-owned post ID is numeric or pageId_postId; reject unexpected paths.
@@ -178,7 +178,7 @@ def fetch_comment_batch(
         params["fields"] = COMMENT_FIELDS + ",parent{id}"
     if after is not None:
         params["after"] = after
-    data = graph_get(client, settings, f"{post_id}/comments", token, params=params)
+    data = graph_get(client, settings, f"{post_id}/comments", token, params=params, page_id=page_id or (post_id.split("_",1)[0] if "_" in post_id else None))
     items = data.get("data")
     if not isinstance(items, list):
         raise MetaAPIError("Meta returned an unexpected comment list", 502)
@@ -230,7 +230,7 @@ def list_real_post_comments(
 
     try:
         with httpx.Client(timeout=15.0, follow_redirects=False) as client:
-            batch = fetch_comment_batch(client, settings, post.provider_post_id, token, after)
+            batch = fetch_comment_batch(client, settings, post.provider_post_id, token, after, page_id=connection.provider_account_id)
     except MetaAPIError as exc:
         if exc.status == 403:
             raise HTTPException(

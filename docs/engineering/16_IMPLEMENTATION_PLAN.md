@@ -33,7 +33,7 @@
 
 | Task / DRI | Status | Depends | Deliverable and exit |
 |---|---|---|---|
-| SS-006 M2/M1 | TODO | 004 | Central Graph gateway usage headers, shared app/Page budget, fair scheduling, cooldown, bounded retry |
+| SS-006 M2/M1 | CODED — shared Graph gateway, cooldown and pacing; coordinated live activation pending | 004 | Central Graph gateway usage headers, shared app/Page budget, fair scheduling, cooldown, bounded retry |
 | SS-007 M2 | TODO | 006,008 | Scheduler/delta strategy, new/edit/remove/unknown, stale-event reconciliation and cursor recovery |
 | SS-042 M2/M1 | TODO | 006,008 | Verified Page webhook challenge/signature, durable inbox dedup, event replay, pages_manage_metadata test; fallback scheduler if blocked |
 | SS-044 M1/M2 | TODO | 008,010 | S3-compatible private storage adapter, schema asset/occurrence/derivatives, validated download/size/hash/TTL, cleanup |
@@ -105,3 +105,5 @@ SS-010 adds 0006 session revocation and lifecycle request schema. Existing sessi
 SS-010 also implements explicit owner/password-confirmed local purge for disconnected prototype Pages after review, refusing evidence/object/analysis dependencies. No actual production deletion, backup purge or external deletion occurred.
 
 SS-010 merged PR #16 and 0006 applied directly to Neon (29 tables, 37 comments incl 7 real preserved). SS-043 adds 0007, on-demand Page-scoped avatar metadata behind disabled-by-default feature flag, 24h success/denial cache and 15min retry cooldown, user-supplied URL provenance without matching inferred identity. No automatic enrichment or bulk scraping. G1 code implementation complete when CI passes; live 0004+ browser refresh/version smoke, permitted author lookup, security runtime/retention/restore/rotation gates still pending. G2 gateway development may proceed without enabling public or unreviewed provider features.
+
+G2 begins with SS-006 0008 shared app/Page pacing and usage cooldown. Live 0007 applied (37 comments/6 authors preserved, no enrichment performed). Gateway is off until API+worker set META_GATEWAY_ENABLED=true together; default local spacing 250ms app/1000ms Page, not Meta quota. CI verifies no network call on denial, header parsing and cross-Page budget, monotonic cooldown, retry deferral. One-page queue fairness remains baseline; weighted scheduling, full BUC mapping, exact quota and load validation remain pending.

@@ -8,7 +8,7 @@ from app.facebook_service import MetaAPIError
 def test_comment_page_uses_stream_filter_and_only_server_token(monkeypatch):
     sent = []
 
-    def fake_get(client, settings, path, token, *, params):
+    def fake_get(client, settings, path, token, *, params, page_id=None):
         sent.append((path, token, params.copy()))
         if "after" not in params:
             return {
