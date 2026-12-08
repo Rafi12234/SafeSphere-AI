@@ -1,12 +1,13 @@
 # 15 — Capacity engineering, tests and release acceptance
 
-Design target 500K–1M accessible comments per post, 10M synthetic aggregate initial workload, multiple tenants. This is not a measured SLA or provider promise. One viral post must not block other tenants/auth/dashboard. Initial fetch hours possible; normal visits DB-only. API page size 100 -> 1M at least 10K requests; bounded page transactions, fair scheduling, no parallelization of dependent cursors. Local simulated Graph for load, never consume real Meta quota for benchmarks.
+Design target 500K–1M accessible comments per post, 10M synthetic aggregate initial workload, multiple tenants. This is not a measured SLA or provider promise. One viral post must not block other tenants/auth/dashboard. Initial fetch hours possible; normal visits DB-only. API page size 100 -> 1M at least 10K requests; bounded page transactions, fair scheduling, no parallelization of dependent cursors. One historical page per post waits for its terminal modality barrier; text/image/GIF/video stage work parallel inside page, fresh-event lane separately bounded. Measure slowest stage and per-batch wall time, not just aggregate model throughput. Local simulated Graph for load, never consume real Meta quota for benchmarks.
 
 ## Test pyramid
 
 - Unit: provider normalization text/image/GIF/video/mixed/unavailable, URL validation, cursor/lease/rate math, revision fingerprints, outbox idempotency, batch schema validation, evidence hash, Decimal ledger.
 - Disposable PG integration: baseline + all reviewed migrations, unique/FK/tenant constraints, transaction rollback, duplicate webhook/upsert, stale event ordering, crash mid-page and expired lease, queue retry/poison, orphan objects/cleanup, deletion cascade and retained evidence policy. Use mock CDN and object adapter, verify range and authorization; no production data.
 - API/frontend: auth/CSRF/RBAC/IDOR, invalid cursor/page size, job enqueue idempotency, generated contract, stale status, signed asset isolation, live vs saved, keyboard/mobile, real vs demo, partial errors. E2E controlled Page smoke for actual fields/media and saved ingestion; don't submit real complaints in test.
+- Orchestration: deterministic 5,302-comment fixture (54 ideal pages), no next fetch before all members terminal, duplicate-only/empty page, mixed modalities, stale-version result fence, fresh arrival/edit during active historical batch, retry/partial/crash, budget/revoke/pause, resume idempotency and fair multiple posts. Simulated stages never shown as real AI.
 - AI: frozen labeled corpus, per-language/label metrics and calibration, image/GIF/video/audio coverage, batch size comparison, injection, missing IDs/results, timeout/budget/replay. See AI doc. Human reviewers set promotion thresholds, not guessed accuracy.
 - RAG/report: effective date, exact source sections, citations, no unsupported claims, Bengali PDF render, manifest checksums, new version invalidates approval, forged/replayed/revoked approval and ambiguous delivery; manual export dry run.
 - Ops: backup/restore and connection migration drill, provider outage, 429/cooldown, webhook duplicate/out-of-order, worker crash, object storage failure, cost cap, cancellation, deletion and cross-tenant negative tests.
@@ -24,7 +25,8 @@ Generate deterministic synthetic datasets of 10K, 100K, 500K, 1M per post, plus 
 | crash/retry | checkpoint resume, no lost committed outbox |
 | tenant isolation | zero cross-tenant reads/writes/assets/tool data |
 | provider throttling | shared budgets respected, bounded backoff, fair scheduling |
-| analysis | independent result per eligible version, partial visible, no redundant charge on reuse |
+| analysis | independent result per eligible version, partial visible, no redundant charge on reuse; historical barrier proven, stale result cannot overwrite current |
+| normal UX | one Start Analysis, simple progress/results, pause/resume/stop, no routine sync controls; reload durable |
 | media | bounded memory/disk/time, valid hash/authorized playback, cleanup |
 | retention | delete data/assets as policy, report exceptions |
 | disaster recovery | measured RPO/RTO agreed after restore drill |
@@ -36,3 +38,5 @@ Scale triggers: queue lag -> scale relevant pool within budgets; DB pool/CPU/IO/
 Private hackathon: real authorized Page, initial+delta saved comments and all accessible modalities, real A1/A2 with coverage/eval, A3 human review, source-grounded A4 PDF, A5 and approved messaging subset, exact-version approval/manual export, actual usage ledger, privacy/retention, security/backup and tests. Any external unavailable transport clearly labeled and demo fallback not portrayed real. Public SaaS additionally requires Meta approvals/unrelated eligible Page test, legal/data-sharing retention review, documented SLO/load test and operations, billing and payment compliance, provider messaging approval. No automatically sent complaint without channel and exact approval.
 
 Report template: date, commit, environment/spec, dataset/seed, test commands/results, metrics, costs, limits, defects, reviewers, go/no-go, rollout/rollback. Keep test artifacts without credentials/PII.
+
+SS-047 synthetic DB/queue baseline may use mocked stages after SS-050/051. SS-038/049 must include full real-adapter integration and measured sequential-barrier throughput with representative slow GIF/video stages. Do not silently prefetch historical batches to improve benchmark; any future overlap requires a separate owner-approved decision. See [batch contract](18_UNIFIED_BATCH_WORKFLOW.md).

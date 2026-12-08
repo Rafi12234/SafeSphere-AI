@@ -1,6 +1,6 @@
 # SafeSphere AI — Engineering handbook
 
-**Architecture baseline:** 2026-12-07. Code inspected at `64338e179262e084ed57488dfeea9027a48dc3ba`. This handbook supersedes the old doc/ and technical docs/ trees. It is the authoritative *target design and execution plan*, not proof of deployment. Public legal pages remain at their existing URLs and describe the prototype.
+**Architecture baseline:** revised 2026-12-08. Current implementation baseline `8b9c71ed1a23676fbccd503e94e369f059afefe0`; Neon 0009. Accepted new [unified batch contract](18_UNIFIED_BATCH_WORKFLOW.md). This handbook supersedes the old doc/ and technical docs/ trees. It is the authoritative *target design and execution plan*, not proof of deployment. Public legal pages remain at their existing URLs and describe the prototype.
 
 **Start here:** [Product and scope](01_PRODUCT.md) → [Current state](02_CURRENT_STATE.md) → [Architecture](03_ARCHITECTURE.md) → [Implementation roadmap](16_IMPLEMENTATION_PLAN.md). New agents must then read the relevant subsystem and [engineering workflow](17_WORKFLOW_AND_DECISIONS.md), inspect current code and tests, and verify runtime status independently.
 
@@ -23,6 +23,7 @@
 | [15 Scale and acceptance](15_SCALE_AND_ACCEPTANCE.md) | Load targets, evaluation, failure and release gates |
 | [16 Implementation plan](16_IMPLEMENTATION_PLAN.md) | Dependencies, DRI, done/pending, exact next actions |
 | [17 Workflow and decisions](17_WORKFLOW_AND_DECISIONS.md) | Agent instructions, ADRs, risks, merge and change log |
+| [18 Unified batch workflow](18_UNIFIED_BATCH_WORKFLOW.md) | One-click UX, sequential page barrier, concurrent modality lanes, edit/new-event handling, acceptance |
 
 ### Status convention
 
@@ -30,6 +31,6 @@
 
 ### Reading order for implementation
 
-Data before AI: current gate is durable ingestion activation and database-first UX, followed by synchronization, media storage, queues and scalability tests. A1/A2 then consume persisted data, A3 aggregates, A4 prepares reports with Policy RAG, A5 reviews via typed MCP tools. No repeated historical fetch on page visits; no million-comment browser payload; no unchecked complaint sending.
+Current gate G2: keep verified database-first infrastructure, implement webhooks, private media, outbox/queues, batch barrier and simple user workflow before real AI. In G3 one click launches A1/A2 as soon as each persisted page arrives; next historical page waits for terminal batch outcomes. Fresh events run in a bounded separate lane; A3 aggregates, A4 prepares reports with Policy RAG, A5 reviews via typed MCP tools. No repeated historical fetch on page visits; no million-comment browser payload; no unchecked complaint sending.
 
 Public information: [privacy](../privacy-policy.md), [terms](../terms-of-service.md), [data deletion](../data-deletion.md). Do not treat this engineering plan as legal terms.

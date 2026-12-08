@@ -1,6 +1,6 @@
 # 07 — AI execution engine: A1, A2, model routing and evaluation
 
-**Not implemented.** Design for 100K–1M comments without one giant prompt or sequential LLM per comment. Pipeline starts as soon as persisted first page arrives. Durable queue/outbox; analysis reads PostgreSQL and authorized object storage only. Each comment/version receives its own outcome; batches are transport optimization. Separate live/urgent and historical queues with quotas/fairness. A3–A5 do not run per routine comment.
+**Not implemented.** Design for 100K–1M comments without one giant prompt or sequential LLM per comment. Pipeline starts as soon as each persisted page arrives. The [unified batch contract](18_UNIFIED_BATCH_WORKFLOW.md) is authoritative: one historical page of up to 100, concurrently route text/image/GIF/video, save individual/fused results and usage, wait for terminal outcomes, then automatically fetch next page. Fresh changes use a bounded separate lane. Durable queue/outbox; analysis reads PostgreSQL and authorized object storage only. Each comment/version receives its own outcome; Meta page batches are durable workflow barriers; model microbatches inside them are transport optimizations. Never confuse a 100-comment page with one 100-comment model prompt. Separate live/urgent and historical queues with quotas/fairness; one sequential historical page per post, bounded concurrent stage workers within page and across posts. A3–A5 do not run per routine comment.
 
 ## Model registry and routing
 
@@ -23,6 +23,8 @@ Output JSON schema: comment ID + content version, language (bn/en/banglish/mixed
 
 ## Batch execution
 
+SS-050 first implements durable run/batch/member/stage orchestration using mocked adapters, without claiming AI is live. SS-012/013 define result and metering contracts; SS-016/019 connect actual A1/A2; SS-017 integrates real inference with one-click run. A batch completes only on terminal member states, including explicit partial or failed after finite retry; budget/authorization/pause halts advancement. Superseded work has a durable replacement. Current projection updates atomically only for matching latest version/context/config; preserve permitted historical outputs, show reanalysis pending until new result ready. New or edited comments during a historical page queue independently through verified event hydration. A3 is asynchronous and does not block the page barrier.
+
 - Local inference: independent inputs, token-length-aware microbatches, bounded CPU/GPU memory; measure throughput.
 - Online LLM: trial 10–25 short same-context comments/request with independent opaque IDs and schema; benchmark 1/10/25/50 for quality, tokens and cross-item contamination. Long/critical context separate request. Max input/output/token budget, concurrent requests, timeout, retry and circuit breaker. No global batch across tenants. If result invalid split batch and retry boundedly.
 - Asynchronous provider Batch API for historical work if approved and supported; verify current request/file/token quotas, retention, price and completion window. Store provider batch ID, individual custom IDs, checksum, submitted/result timestamps; poll with backoff; reconcile partial/error files and retry missing only. Never place urgent comments behind long batches.
@@ -41,7 +43,7 @@ A2 consumes media-ready events; bounded work per asset. Combine comment text, po
 
 ## Cost and throughput illustrations
 
-1M text at 25 per request = 40k HTTP requests; 10 concurrent at 5s mean ~50 comments/s or idealized 5.56h, excluding quotas/latency variance/retries. Provider request limits and tokens/min/day can dominate. 1M mixed example: 880k text-only, 80k images, 30k GIFs ×8=240k frames, 10k videos ×16=160k frames; 480k visual inputs + 2,500 audio minutes at 15s each. Dedup only within permitted scope. Charge actual units per provider; see [costs](13_COSTS_AND_BILLING.md). Never promise a fixed $/1M without measured token/frame distribution and current pricing.
+1M text at 25 per request = 40k model HTTP requests. Theoretical 10 concurrent at 5s mean ~50 comments/s or 5.56h if continuously utilized, excluding quotas/latency variance/retries. One 100-comment page yields at most four 25-item text microbatches, so the sequential per-post barrier lowers utilization and slow media dominates page latency; no promise of 5.56h per post. Measure actual per-batch bottleneck. Provider request limits and tokens/min/day can dominate. 1M mixed example: 880k text-only, 80k images, 30k GIFs ×8=240k frames, 10k videos ×16=160k frames; 480k visual inputs + 2,500 audio minutes at 15s each. Dedup only within permitted scope. Charge actual units per provider; see [costs](13_COSTS_AND_BILLING.md). Never promise a fixed $/1M without measured token/frame distribution and current pricing.
 
 ## Evaluation and promotion
 

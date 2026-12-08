@@ -4,7 +4,7 @@ Target only. MCP is typed tool interface over existing authorized services; not 
 
 | Server | Proposed tools |
 |---|---|
-| Social MCP | list_pages, list_posts, list_comments (stored), get_ingestion_job, request_sync (queued, budgeted owner/admin) |
+| Social MCP | list_pages, list_posts, list_comments (stored), get_ingestion_job, get_analysis_run, request_analysis (queued, budgeted owner/admin; internal request_sync diagnostics only) |
 | Safety & Evidence MCP | get_scan_summary, search_findings, get_incident, get_case, propose_case_update, create_report_draft, get_report_version |
 | Policy MCP | search, get_official_source, verify_citations |
 
@@ -12,7 +12,7 @@ Tool envelope actor/workspace from auth, trace ID, request ID, operation, versio
 
 ## A5 Safety Copilot
 
-Answers questions about authorized stored comments, findings, incidents, evidence, policy sources and progress via scoped tools; uses bounded query/retrieval, not full corpus. Explains uncertainty, coverage, costs and next action. Can propose revisions and schedule permitted bounded analysis/sync through role checks, not approve/send. Link evidence/citations; never guess identity or legal outcome. User feedback becomes versioned draft and review, not hidden prompt edits. Conversation memory scoped, retention/minimization, no cross-tenant sharing.
+Answers questions about authorized stored comments, findings, incidents, evidence, policy sources and progress via scoped tools; uses bounded query/retrieval, not full corpus. Explains uncertainty, coverage, costs and next action. Can propose revisions and request the same scoped one-click analysis/monitoring run through role and budget checks, not expose routine sync controls or bypass its barrier; cannot approve/send. Link evidence/citations; never guess identity or legal outcome. User feedback becomes versioned draft and review, not hidden prompt edits. Conversation memory scoped, retention/minimization, no cross-tenant sharing.
 
 ## Telegram
 
