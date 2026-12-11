@@ -9,7 +9,8 @@ import { CommentContent, type CommentAttachmentData } from "./CommentContent";
 import { AuthorMetadataPanel, type AuthorMetadata } from "./AuthorMetadataPanel";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent } from "@/components/ui/card";
-import { preparationAction, preparationLabel, isActive } from "./preparationAction";
+import { preparationAction, preparationLabel, isActive, canPrepare, runOwnsPost, pollingInterval, type PostProgress } from "./preparationAction";
+import { PostProgressSummary } from "./PostProgressSummary";
 import { FILTERS, buildStoredPath, buildStatusPath, nextNavigation, previousNavigation, initialNavigation, type ContentFilter } from "./storedCommentPaging";
 
 type Job = {
@@ -32,6 +33,7 @@ type SyncStatus = {
   schedule?: { enabled: boolean; interval_minutes: number; page_budget: number; next_due_at: string } | null;
   last_error: string | null;
   job: Job | null;
+  progress?: PostProgress;
 };
 type StoredComment = {
   id: string;
@@ -56,7 +58,8 @@ function SavedCommentBrowser({ postId, state, advanced }: { postId: string; stat
   const [navigation, setNavigation] = useState(initialNavigation);
   const page = useQuery({
     queryKey: ["ingestion", "saved", postId, filter, navigation.cursor,
-      navigation.cursor === null ? state?.last_checkpoint_at : null],
+      navigation.cursor === null ? state?.last_checkpoint_at : null,
+      navigation.cursor === null ? state?.progress?.statistics_updated_at : null],
     queryFn: () => apiClient<StoredPage>(buildStoredPath(postId, filter, navigation.cursor)),
     // One displayed 50-row page; inactive pages are discarded, not accumulated.
     gcTime: 0,
@@ -144,7 +147,7 @@ export function PersistentCommentsPanel({ posts }: { posts: PostViewModel[] }) {
     queryKey: ["ingestion", "selected-status", ids],
     queryFn: () => apiClient<{ enabled: boolean; posts: SyncStatus[]; window_enabled?: boolean; scheduler_enabled?: boolean }>(buildStatusPath(ids)),
     enabled: ids.length > 0,
-    refetchInterval: (query) => query.state.data?.posts.some((post) => isActive(post.status)) ? 3000 : query.state.data?.posts.some((post) => post.schedule?.enabled) ? 15000 : false,
+    refetchInterval: (query) => pollingInterval(query.state.data?.posts ?? []),
     refetchOnWindowFocus: true,
     gcTime: 0,
     retry: 1,
@@ -165,21 +168,21 @@ export function PersistentCommentsPanel({ posts }: { posts: PostViewModel[] }) {
     onSuccess: () => { void queryClient.invalidateQueries({ queryKey: ["ingestion", "selected-status"] }); },
   });
   const states = new Map(data?.posts.map((post) => [post.post_id, post]));
-  const notImported = ids.filter((id) => states.get(id)?.status === "not_imported");
+  const notImported = ids.filter((id) => states.get(id)?.status === "not_imported" && canPrepare(states.get(id)));
   const refreshable = ids.filter((id) => {
     const state = states.get(id);
-    return state && state.status !== "not_imported" && !isActive(state.status);
+    return state && state.status !== "not_imported" && canPrepare(state);
   });
   const windowIds = refreshable.filter((id) => !!states.get(id)?.last_success_at);
   const action = preparationAction(ids, data?.posts ?? [], !!data?.window_enabled);
-  const busyCount = (data?.posts ?? []).filter(post => isActive(post.status)).length;
+  const busyCount = (data?.posts ?? []).filter(post => isActive(post.status) && !runOwnsPost(post)).length;
   if (!ids.length) return <p className="text-xs text-muted-foreground">Demo posts do not have saved real Facebook comments.</p>;
   return (
     <section id="selected-posts" className="space-y-3 border rounded-lg p-4 bg-card scroll-mt-4" aria-label="Selected post comments">
       <div className="flex flex-wrap items-start justify-between gap-3">
         <div className="max-w-2xl">
           <h3 className="text-base font-semibold flex items-center gap-2"><Database className="size-4" /> Selected posts</h3>
-          <p className="text-xs text-muted-foreground mt-1">Prepare comments once and view them here. Real AI analysis is not available yet.</p>
+          <p className="text-xs text-muted-foreground mt-1">Prepare comments and view saved data here. Real AI analysis is not available yet.</p>
           {busyCount > 0 && <p role="status" className="text-xs text-muted-foreground mt-1">{busyCount} post(s) retrieving comments in the background. You can leave this page.</p>}
         </div>
         {action && <Button size="sm" disabled={isLoading || !data?.enabled || enqueue.isPending}
@@ -202,7 +205,7 @@ export function PersistentCommentsPanel({ posts }: { posts: PostViewModel[] }) {
                 <div className="min-w-0 flex-1">
                   <p className="text-sm line-clamp-1">{post.caption || post.providerPostId}</p>
                   <p className="text-xs text-muted-foreground">{preparationLabel(state)}</p>
-                  {state?.schedule?.enabled && <p className="text-xs text-muted-foreground">Automatic limited updates enabled</p>}
+                  {state?.schedule?.enabled && !runOwnsPost(state) && <p className="text-xs text-muted-foreground">Automatic limited updates enabled</p>}
                   {state?.last_error && <p role="alert" className="text-xs text-destructive">{state.last_error}</p>}
                   {advanced && <>
                     {job && <p className="text-xs text-muted-foreground">{job.sync_mode} · {job.pages_fetched} API pages · {job.comments_fetched} observations · {job.coverage ?? "unknown coverage"}</p>}
@@ -212,11 +215,12 @@ export function PersistentCommentsPanel({ posts }: { posts: PostViewModel[] }) {
                     {state?.schedule?.enabled && <p className="text-xs text-muted-foreground">Every {state.schedule.interval_minutes} min · next due {new Date(state.schedule.next_due_at).toLocaleString()}</p>}
                   </>}
                 </div>
-                {advanced && (data.scheduler_enabled && state?.last_success_at || state?.schedule?.enabled) && <Button size="sm" variant="outline" disabled={scheduleMutation.isPending}
+                {advanced && !runOwnsPost(state) && (data.scheduler_enabled && state?.last_success_at || state?.schedule?.enabled) && <Button size="sm" variant="outline" disabled={scheduleMutation.isPending}
                   onClick={() => scheduleMutation.mutate({ id: post.id, enabled: !state?.schedule?.enabled })}>{state?.schedule?.enabled ? "Disable schedule" : "Enable hourly refresh"}</Button>}
                 <Button variant="outline" size="sm" aria-expanded={activeId === post.id}
                   onClick={() => setSelected(activeId === post.id ? null : post.id)}>{activeId === post.id ? "Hide comments" : "View comments"}</Button>
               </div>
+              {state?.progress && <PostProgressSummary progress={state.progress} advanced={advanced} />}
               {activeId === post.id && <SavedCommentBrowser key={post.id} postId={post.id} state={state} advanced={advanced} />}
             </CardContent>
           </Card>
