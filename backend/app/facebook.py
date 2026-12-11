@@ -82,6 +82,9 @@ def _audit(db: Session, workspace_id: UUID, user_id: UUID, event: str, connectio
 
 
 def cancel_connection_jobs(db, workspace_id, connection_id, now):
+    # Webhook opt-out and event cancellation share the workspace lock.
+    db.execute(text("UPDATE post_webhook_subscriptions SET enabled=false,updated_at=:now WHERE workspace_id=:w AND connection_id=:c"), {"now":now,"w":workspace_id,"c":connection_id})
+    db.execute(text("UPDATE webhook_events SET status='cancelled',lease_owner=NULL,lease_until=NULL,finished_at=:now WHERE workspace_id=:w AND connection_id=:c AND status IN ('pending','retry','running')"), {"now":now,"w":workspace_id,"c":connection_id})
     # Lock jobs before connection update, matching the worker's job->connection order.
     db.execute(text("UPDATE post_sync_schedules SET enabled=false,updated_at=:now WHERE workspace_id=:w AND connection_id=:c"),
                {"now":now,"w":workspace_id,"c":connection_id})

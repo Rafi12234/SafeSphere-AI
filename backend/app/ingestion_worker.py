@@ -32,6 +32,7 @@ from .models import CommentIngestionJob, SocialAuthor, SocialComment, SocialConn
 from .comment_versions import persist_page, sync_state
 from .batch_boundary import open_batch, advance_preparation, _try_close
 from .reconciliation import enqueue_due
+from .webhook_worker import process_one_event
 from .models import PostSyncSchedule, Workspace
 from .posts_service import decrypt_page_token
 
@@ -239,14 +240,16 @@ def check_worker_ready(engine, settings: Settings) -> None:
             # A revision marker alone is insufficient: verify mapped columns
             # on the real relations used by the worker, without reading rows.
             revisions = connection.execute(text("SELECT version_num FROM alembic_version")).scalars().all()
-            if len(revisions) != 1 or revisions[0] in ("0001_baseline", "0002_comment_ingestion", "0003_comment_attachments", "0004_comment_versions", "0005_comment_filter_index", "0006_security_lifecycle", "0007_author_metadata", "0008_meta_rate_buckets", "0009_reconciliation"):
-                raise RuntimeError("Ingestion schema revision 0010 or compatible successor required")
+            if len(revisions) != 1 or revisions[0] in ("0001_baseline", "0002_comment_ingestion", "0003_comment_attachments", "0004_comment_versions", "0005_comment_filter_index", "0006_security_lifecycle", "0007_author_metadata", "0008_meta_rate_buckets", "0009_reconciliation", "0010_batch_foundation"):
+                raise RuntimeError("Ingestion schema revision 0011 or compatible successor required")
             for model in (CommentIngestionJob, SocialConnection, SocialPost, SocialAuthor, SocialComment, PostSyncState, CommentVersion, OutboxEvent, PostSyncSchedule):
                 connection.execute(select(model).limit(0))
             connection.execute(text("SELECT bucket_key,scope,next_allowed_at,cooldown_until FROM meta_rate_buckets LIMIT 0"))
             connection.execute(text("SELECT id,job_id,page_number,status,member_count FROM analysis_batches LIMIT 0"))
             connection.execute(text("SELECT batch_id,comment_id,content_version,outcome FROM analysis_batch_members LIMIT 0"))
             connection.execute(text("SELECT batch_id,comment_id,content_version,stage,status FROM analysis_batch_stages LIMIT 0"))
+            connection.execute(text("SELECT id,post_id,event_key,status,lease_owner FROM webhook_events LIMIT 0"))
+            connection.execute(text("SELECT post_id,workspace_id,connection_id,enabled FROM post_webhook_subscriptions LIMIT 0"))
     except Exception:
         # DB exception strings can include credentials or internal addresses.
         raise RuntimeError("Ingestion database is unreachable or schema is incompatible. Verify reviewed migrations.") from None
@@ -282,7 +285,8 @@ def run_worker(*, check_only: bool = False) -> None:
             if time.monotonic() >= next_scheduler_tick:
                 next_scheduler_tick = time.monotonic() + 10
                 enqueue_due(engine, settings)
-            worked = process_one_page(engine, settings)
+            event_worked = process_one_event(engine, settings)
+            worked = process_one_page(engine, settings) or event_worked
         except Exception:
             # Keep process alive after transient DB failures. Exception bodies
             # must not be logged, as DB/HTTP errors may contain credentials.

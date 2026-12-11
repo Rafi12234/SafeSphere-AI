@@ -534,3 +534,67 @@ def test_d13_disconnect_cancels_waiting_batch(monkeypatch):
         assert db.get(CommentIngestionJob,job_id).status=="cancelled"
         assert db.execute(text("SELECT status FROM analysis_batches WHERE job_id=:j"),{"j":job_id}).scalar_one()=="cancelled"
     client.close()
+
+
+def test_ss042_signed_inbox_and_hydration(monkeypatch):
+    import hashlib, hmac, json
+    from sqlalchemy import text
+    from app import webhooks, webhook_worker
+    from app.facebook_service import MetaAPIError
+    settings=get_settings().model_copy(update={"comment_ingestion_enabled":True,
+        "meta_gateway_enabled":True,"meta_webhook_enabled":True,"meta_webhook_verify_token":"v"*40,
+        "facebook_app_secret":"ci-signing-secret","facebook_token_encryption_key":Fernet.generate_key().decode()})
+    monkeypatch.setattr(webhooks,"get_settings",lambda:settings)
+    client,workspace=account()
+    conn_id,post_id=fixture_page(workspace,settings)
+    engine=get_engine()
+    page_id="123456"
+    with Session(engine) as db:
+        conn=db.get(SocialConnection,conn_id)
+        conn.provider_account_id=page_id
+        conn.granted_scopes=[*conn.granted_scopes,"pages_manage_metadata"]
+        db.commit()
+    url=f"/webhooks/posts/{post_id}/subscription"
+    assert client.put(url,json={"enabled":True},headers={"Origin":ORIGIN}).status_code==200
+    outsider,_=account()
+    assert outsider.put(url,json={"enabled":True},headers={"Origin":ORIGIN}).status_code==404
+    assert client.get("/webhooks/meta",params={"hub.mode":"subscribe","hub.verify_token":"bad","hub.challenge":"123"}).status_code==403
+    response=client.get("/webhooks/meta",params={"hub.mode":"subscribe","hub.verify_token":"v"*40,"hub.challenge":"123"})
+    assert response.status_code==200 and response.text=="123"
+    def event(verb,stamp=1797000000):
+        return json.dumps({"object":"page","entry":[{"id":page_id,"time":stamp,"changes":[{"field":"feed",
+            "value":{"item":"comment","verb":verb,"post_id":"123456_789012","comment_id":"123456_1","message":"not persisted"}}]}]}).encode()
+    def send(body):
+        signature="sha256="+hmac.new(settings.facebook_app_secret.encode(),body,hashlib.sha256).hexdigest()
+        return client.post("/webhooks/meta",content=body,headers={"X-Hub-Signature-256":signature})
+    body=event("add")
+    assert client.post("/webhooks/meta",content=body).status_code==403
+    assert send(body).status_code==200
+    assert send(body).status_code==200
+    with Session(engine) as db:
+        assert db.execute(text("SELECT count(*) FROM webhook_events WHERE post_id=:p"),{"p":post_id}).scalar_one()==1
+    monkeypatch.setattr(webhook_worker,"graph_get",lambda *a,**k:{"id":"123456_1","message":"hydrated first"})
+    assert webhook_worker.process_one_event(engine,settings)
+    assert send(event("edited",1797000001)).status_code==200
+    monkeypatch.setattr(webhook_worker,"graph_get",lambda *a,**k:{"id":"123456_1","message":"hydrated edit"})
+    assert webhook_worker.process_one_event(engine,settings)
+    assert send(event("remove",1797000002)).status_code==200
+    def unavailable(*a,**k):
+        raise MetaAPIError("unavailable",400)
+    monkeypatch.setattr(webhook_worker,"graph_get",unavailable)
+    assert webhook_worker.process_one_event(engine,settings)
+    with Session(engine) as db:
+        row=db.scalar(select(SocialComment).where(SocialComment.post_id==post_id))
+        assert row.comment_text=="hydrated edit" and row.current_version==2 and row.source_status=="available"
+        assert db.execute(text("SELECT status FROM webhook_events WHERE post_id=:p AND verb='remove'"),{"p":post_id}).scalar_one()=="review"
+        assert len(db.scalars(select(OutboxEvent).where(OutboxEvent.post_id==post_id)).all())==2
+    assert send(event("edit",1797000003)).status_code==200
+    assert client.delete("/facebook/connection",params={"connection_id":str(conn_id)},headers={"Origin":ORIGIN}).status_code==200
+    with Session(engine) as db:
+        assert not db.execute(text("SELECT enabled FROM post_webhook_subscriptions WHERE post_id=:p"),{"p":post_id}).scalar_one()
+        assert db.execute(text("SELECT count(*) FROM webhook_events WHERE post_id=:p AND status='cancelled'"),{"p":post_id}).scalar_one()==1
+    assert send(event("add",1797000004)).status_code==200
+    with Session(engine) as db:
+        assert db.execute(text("SELECT count(*) FROM webhook_events WHERE post_id=:p"),{"p":post_id}).scalar_one()==4
+    outsider.close()
+    client.close()

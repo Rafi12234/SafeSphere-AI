@@ -13,6 +13,7 @@ from .posts import router as posts_router
 from .comments import router as comments_router
 from .ingestion import router as ingestion_router
 from .scans import router as scans_router
+from .webhooks import router as webhook_router
 from .config import get_settings
 from .db import get_db
 
@@ -22,7 +23,7 @@ app = FastAPI(title="SafeSphere AI Demo API", version="0.1.0")
 @app.middleware("http")
 async def origin_check(request: Request, call_next):
     # Browser write requests must originate from the configured frontend.
-    if request.method in ("POST", "PUT", "PATCH", "DELETE"):
+    if request.method in ("POST", "PUT", "PATCH", "DELETE") and not (request.method == "POST" and request.url.path == "/webhooks/meta"):
         try:
             _require_origin(request, get_settings())
         except HTTPException:
@@ -64,3 +65,5 @@ app.include_router(scans_router)
 app.include_router(lifecycle_router)
 
 app.include_router(authors_router)
+
+app.include_router(webhook_router)

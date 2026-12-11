@@ -1,6 +1,6 @@
 # 16 — A–Z implementation plan and living status board
 
-**Current gate:** G2. G1 code complete and live ingestion/versioning verified in limited prototype; operational/permission checks remain. Owner accepted [one-click sequential batch design](18_UNIFIED_BATCH_WORKFLOW.md) on 2026-12-08. Baseline main `8b9c71ed1a23676fbccd503e94e369f059afefe0`; live Neon 0009. Preserve task IDs (not GitHub issue numbers); SS-050/051 are new explicit tasks. Status = actual implementation, not architecture promises. Update on each PR. DRI role definitions in [workflow](17_WORKFLOW_AND_DECISIONS.md).
+**Current gate:** G2. G1 code complete and live ingestion/versioning verified in limited prototype; operational/permission checks remain. Owner accepted [one-click sequential batch design](18_UNIFIED_BATCH_WORKFLOW.md) on 2026-12-08. Baseline before SS-042: main `820763c77d722c95d980c4bc2c2ed7f1f1ed6b2f`; verified live Neon 0010 (34 tables). Preserve task IDs (not GitHub issue numbers); SS-050/051 are new explicit tasks. Status = actual implementation, not architecture promises. Update on each PR. DRI role definitions in [workflow](17_WORKFLOW_AND_DECISIONS.md).
 
 ## Completed baseline (G0)
 
@@ -11,7 +11,7 @@
 | BASE-03 | VERIFIED limited | Image/GIF rendering and video retrieval/playback per user; PR #9/#10/#11 merged, CI passed |
 | BASE-04 | CODED/TESTED | Durable queue/worker, scoped upserts, stored API, optional feature flag |
 | BASE-05 | DEMO | Scan simulation and placeholder cases/reports; not real intelligence |
-| SS-001 | VERIFIED | Neon 0001–0009 applied via direct reviewed SQL, backup branches; see current state |
+| SS-001 | VERIFIED | Neon 0001–0010 applied via direct reviewed SQL, backup branches; see current state |
 | BASE-06 | PARTIAL | CI setup, Vercel/Render deployment architecture; latest runtime/deploy status recheck |
 
 ## G1 — Persistent database-first core (code complete; operational signoff pending)
@@ -35,7 +35,7 @@
 |---|---|---|---|
 | SS-006 M2/M1 | CODED/TESTED #18; live 2 budget buckets; weighted fairness/load pending | 004 | Central Graph gateway usage headers, shared app/Page budget, fair scheduling, cooldown, bounded retry |
 | SS-007 M2 | CODED/TESTED #20; live 3 completed windows, new/edit observed; automatic trigger/event coverage pending | 006,008 | Internal bounded reconciliation/scheduler, cursor recovery; no removal inferred; authoritative events SS-042 |
-| SS-042 M2/M1 | TODO | 006,008 | Verified Page webhook challenge/signature, durable inbox dedup, bounded fresh-event hydration lane, event ordering/removal/replay, pages_manage_metadata test; internal fallback if blocked |
+| SS-042 M2/M1 | PARTIAL — signed inbox/hydration coded; live subscription, removal and fresh analysis lane pending | 006,008 | Verified Page webhook challenge/signature, durable inbox dedup, bounded fresh-event hydration lane, event ordering/removal/replay, pages_manage_metadata test; internal fallback if blocked |
 | SS-044 M1/M2 | TODO | 008,010 | S3-compatible private storage adapter, schema asset/occurrence/derivatives, validated download/size/hash/TTL, cleanup |
 | SS-045 M2/M5 | TODO | 044 | Stored media playback from own object storage, thumbnails, GIF/video source availability, no repeat Meta fetch |
 | SS-046 M1/M3 | TODO | 008 | Transactional outbox dispatcher, bounded separate job pools, lease fences and retry/dead-letter |
@@ -112,3 +112,5 @@ G2 progress: 2 existing tasks implemented (#18/#20); 9 remaining including new S
 Follow-up after PR #21: SS-051 transitional UI implemented before SS-050 to remove immediate user confusion; final run UI still depends on SS-050/048/017/018. No AI action exposed on real posts. Neon read-only follow-up: 7 completed jobs (4 window), 8 versioned real comments, 9 versions/outbox, one enabled schedule, no active jobs. No schema or schedule changes.
 
 D13 rebase before further G2 features: D13 rebase, 0010: existing ingestion jobs explicitly execution_kind=preparation (including all existing history/window records). The legacy retrieval path remains only for truthful transitional preparation and diagnostics, not real analysis. Analysis-controlled historical jobs use the same provider/persistence transaction but open a scoped immutable page batch and exact-version membership, create required modality/fusion stage records, and transition to awaiting_analysis. The normal worker claims preparation only; no public analysis enqueue, no production analysis activation, and no model inference. Internal barrier release requires terminal member and stage outcomes, is serialized on job lock and fails closed on authorization loss; repeated release cannot enqueue duplicate pages. Terminal partial/failed outcomes do not count as successful analysis. Scope/FKs/unique open batch and active-post index prevent conflicting preparation; disconnect cancels open batch and purge refuses dependent analysis batches. Future SS-050 still needs actual stage leases/results, context keys/reuse, current-version/stale result and supersession fencing, pause/budget gates, fresh event lane, crash/load tests and real stage dispatcher integration. Synthetic tests use manually injected terminal states, not actual AI.
+
+SS-042 0011: signed GET challenge and POST callback, bounded body/fanout, raw HMAC validation, minimized per-opted-in-post durable deduplicated inbox, independent tenant scope, explicit local subscription, one leased hydration per post through shared gateway, current-state Graph read and checkpoint fence against active/recent history, transactional version/outbox persistence, disconnect/opt-out cancellation and local purge integration. Removal notification with ambiguous/unavailable read is retained for review, never inferred deleted. No provider subscription performed; HTTPS, pages_manage_metadata/pages_show_list and real feed payload/live permission test pending. Active analysis jobs defer event hydration until SS-050 fresh-lane integration; no real analysis activation. Terminal-event retention/replay UI and authoritative removal ordering remain follow-on verification.
