@@ -96,12 +96,15 @@ def timed_requests(client,method,path,*,body=None,concurrency=WORKERS,samples=SA
         values=list(pool.map(one,range(samples)))
     return {"samples":samples,"concurrency":concurrency,"p50_ms":percentile(values,.5),"p95_ms":percentile(values,.95),"p99_ms":percentile(values,.99),"max_ms":round(max(values),3)}
 
-def plan(engine,scope,*,filtered=False):
-    extra=" AND content_type='gif'" if filtered else ""
+def plan(engine,scope,*,filtered=False,position=None):
+    # Explain the same SQLAlchemy statement the HTTP endpoint executes,
+    # including the exact partial-index predicate and cursor semantics.
+    criteria=ingestion._timeline_criteria(scope["w"],scope["c"],scope["p"],
+                                          "gif" if filtered else "all")
+    statement=ingestion._timeline_statement(criteria,position).limit(51)
+    sql=str(statement.compile(dialect=engine.dialect,compile_kwargs={"literal_binds":True}))
     with engine.connect() as conn:
-        raw=conn.execute(text("""EXPLAIN (ANALYZE,BUFFERS,FORMAT JSON)
-          SELECT * FROM social_comments WHERE workspace_id=:w AND post_id=:p AND connection_id=:c AND NOT is_demo"""
-          +extra+" ORDER BY published_at DESC NULLS LAST,id DESC LIMIT 51"),scope).scalar_one()
+        raw=conn.exec_driver_sql("EXPLAIN (ANALYZE,BUFFERS,FORMAT JSON) "+sql).scalar_one()
     root=raw[0]
     nodes=[]
     def walk(node):
@@ -110,8 +113,11 @@ def plan(engine,scope,*,filtered=False):
         for child in node.get("Plans",[]):
             walk(child)
     walk(root["Plan"])
-    assert not any(n["type"]=="Seq Scan" and n["relation"]=="social_comments" for n in nodes)
-    return {"execution_ms":root["Execution Time"],"nodes":nodes}
+    expected="ix_comments_post_type_timeline" if filtered else "ix_comments_post_timeline"
+    return {"execution_ms":root["Execution Time"],"nodes":nodes,
+            "expected_index":expected,"uses_expected_index":any(n["index"]==expected for n in nodes),
+            "has_comment_seq_scan":any(n["type"]=="Seq Scan" and n["relation"]=="social_comments" for n in nodes)}
+
 
 def mock_batch(engine,scope,settings,target):
     with Session(engine) as db:
@@ -208,13 +214,18 @@ def run():
             row={"comments":target,"seed_seconds":seed_s,"db_bytes":db_bytes,"seeded_rows":dict(sizes),
                  "first_single":first,"cold_concurrent":cold_concurrent,"first_page":reads,"filtered_page":filtered,"deep_page":deep,
                  "summary":stats,"enqueue":enqueue,"mock_batch":batch,
-                 "plans":{"all":plan(engine,scope),"gif":plan(engine,scope,filtered=True)}}
+                 "plans":{"all":plan(engine,scope),"gif":plan(engine,scope,filtered=True),
+                          "deep":plan(engine,scope,position=(anchor.published_at,anchor.id))}}
             report["scales"].append(row)
             out.write_text(json.dumps(report,indent=2,default=str),encoding="utf-8")
             print("SCALE_RESULT "+json.dumps(row,default=str),flush=True)
             for name,measurement,target_ms in (("first",reads,500),("filtered",filtered,500),("deep",deep,500),("summary",stats,1000),("enqueue",enqueue,500)):
                 if measurement["p95_ms"]>=target_ms:
                     misses.append({"comments":target,"metric":name,"p95_ms":measurement["p95_ms"],"target_ms":target_ms})
+            for name,query_plan in row["plans"].items():
+                if not query_plan["uses_expected_index"] or query_plan["has_comment_seq_scan"]:
+                    misses.append({"comments":target,"metric":name+"_query_plan",
+                                   "expected_index":query_plan["expected_index"],"nodes":query_plan["nodes"]})
             report["threshold_misses"]=misses
             out.write_text(json.dumps(report,indent=2,default=str),encoding="utf-8")
     print("SCALE_COMPLETE "+json.dumps({"scales":[x["comments"] for x in report["scales"]],"postgres":version,"cpu_count":report["cpu_count"],"memory":report.get("memory"),"threshold_misses":misses}),flush=True)
