@@ -36,13 +36,14 @@ def _authorized(connection,workspace_id):
         and "pages_read_user_content" in (connection.granted_scopes or []))
 
 
-def dispatch_outbox(engine,*,limit=100):
+def dispatch_outbox(engine,*,limit=100,workspace_id=None):
     """One bounded metadata-only transaction per workspace. Insert+ACK atomic."""
     limit=min(100,max(1,int(limit)))
     with Session(engine) as db:
         workspaces=db.execute(text("""SELECT workspace_id FROM outbox_events
             WHERE dispatched_at IS NULL AND available_at<=now()
-            GROUP BY workspace_id ORDER BY min(available_at),workspace_id LIMIT 8""")).scalars().all()
+              AND (CAST(:workspace AS uuid) IS NULL OR workspace_id=CAST(:workspace AS uuid))
+            GROUP BY workspace_id ORDER BY min(available_at),workspace_id LIMIT 8"""),{"workspace":workspace_id}).scalars().all()
     count=0
     for wid in workspaces:
         if count>=limit:
@@ -70,7 +71,7 @@ def dispatch_outbox(engine,*,limit=100):
     return count
 
 
-def claim_task(engine,pool,*,lease_seconds=LEASE_SECONDS):
+def claim_task(engine,pool,*,lease_seconds=LEASE_SECONDS,workspace_id=None):
     """Internal consumers only; separate pool claim and fenced lease recovery."""
     if pool not in POOLS or not 1<=lease_seconds<=600:
         raise ValueError("Invalid processing pool or lease")
@@ -78,7 +79,7 @@ def claim_task(engine,pool,*,lease_seconds=LEASE_SECONDS):
         ident=db.execute(text("""SELECT t.id FROM processing_tasks t
             JOIN social_connections c ON c.id=t.connection_id AND c.workspace_id=t.workspace_id
             JOIN workspaces w ON w.id=t.workspace_id
-            WHERE t.pool=:pool AND w.status='active' AND c.provider='facebook' AND NOT c.is_demo
+            WHERE t.pool=:pool AND (CAST(:workspace AS uuid) IS NULL OR t.workspace_id=CAST(:workspace AS uuid)) AND w.status='active' AND c.provider='facebook' AND NOT c.is_demo
               AND c.status='connected' AND c.encrypted_token IS NOT NULL AND c.capabilities->>'selected'='true'
               AND 'pages_read_user_content'=ANY(c.granted_scopes)
               AND ((t.status IN ('pending','retry') AND t.available_at<=now()) OR (t.status='running' AND t.lease_until<now()))
@@ -87,7 +88,7 @@ def claim_task(engine,pool,*,lease_seconds=LEASE_SECONDS):
               AND (t.pool<>'fusion' OR NOT EXISTS(SELECT 1 FROM analysis_batch_stages s
                     WHERE s.batch_id=t.batch_id AND s.comment_id=t.comment_id AND s.content_version=t.content_version
                       AND s.stage<>'fusion' AND s.status NOT IN ('succeeded','reused','partial','failed','unavailable')))
-            ORDER BY t.available_at,t.created_at,t.id LIMIT 1 FOR UPDATE OF t SKIP LOCKED"""),{"pool":pool}).scalar_one_or_none()
+            ORDER BY t.available_at,t.created_at,t.id LIMIT 1 FOR UPDATE OF t SKIP LOCKED"""),{"pool":pool,"workspace":workspace_id}).scalar_one_or_none()
         if ident is None:
             return None
         now=datetime.now(timezone.utc)
@@ -95,7 +96,11 @@ def claim_task(engine,pool,*,lease_seconds=LEASE_SECONDS):
             lease_until=:until,attempts=attempts+1 WHERE id=:id RETURNING *"""),
             {"id":ident,"owner":uuid4().hex,"until":now+timedelta(seconds=lease_seconds)}).mappings().one()
         db.commit()
-        return dict(row)
+        claimed=dict(row)
+    if claimed['attempts']>MAX_ATTEMPTS:
+        settle_task(engine,claimed['id'],claimed['lease_owner'],success=False,retryable=False)
+        return None
+    return claimed
 
 
 def _lock_task(db,task_id,owner):

@@ -713,3 +713,85 @@ def test_ss045_private_playback_is_scoped_and_current(monkeypatch):
     assert expired["source_url"] is None and expired["capture_status"]=="unavailable"
     client.close()
     outsider.close()
+
+
+def test_ss046_outbox_dispatch_leases_and_retry(monkeypatch):
+    from sqlalchemy import text
+    from app.processing_queue import dispatch_outbox,claim_task,renew_task,settle_task
+    settings=get_settings().model_copy(update={"comment_ingestion_enabled":True,
+        "facebook_token_encryption_key":Fernet.generate_key().decode()})
+    monkeypatch.setattr(ingestion,"get_settings",lambda:settings)
+    client,workspace=account()
+    conn_id,post_id=fixture_page(workspace,settings)
+    engine=get_engine()
+    monkeypatch.setattr(ingestion_worker,"fetch_comment_batch",lambda *a,**k:{"comments":[{"id":"one","message":"text"}],"next_cursor":None})
+    assert client.post("/ingestion/jobs",json={"post_ids":[str(post_id)]},headers={"Origin":ORIGIN}).status_code==202
+    assert ingestion_worker.process_one_page(engine,settings)
+    assert dispatch_outbox(engine,workspace_id=workspace)==1
+    assert dispatch_outbox(engine,workspace_id=workspace)==0
+    with Session(engine) as db:
+        assert db.execute(text("SELECT count(*) FROM processing_tasks WHERE workspace_id=:w"),{"w":workspace}).scalar_one()==1
+        assert db.execute(text("SELECT count(*) FROM outbox_events WHERE workspace_id=:w AND dispatched_at IS NOT NULL"),{"w":workspace}).scalar_one()==1
+    assert claim_task(engine,"image",workspace_id=workspace) is None
+    first=claim_task(engine,"route",workspace_id=workspace)
+    assert first and renew_task(engine,first["id"],first["lease_owner"])
+    assert claim_task(engine,"route",workspace_id=workspace) is None
+    with Session(engine) as db:
+        db.execute(text("UPDATE processing_tasks SET lease_until=now()-interval '1 second' WHERE id=:id"),{"id":first["id"]})
+        db.commit()
+    second=claim_task(engine,"route",workspace_id=workspace)
+    assert second["id"]==first["id"] and second["lease_owner"]!=first["lease_owner"]
+    assert not settle_task(engine,first["id"],first["lease_owner"],success=True)
+    assert settle_task(engine,second["id"],second["lease_owner"],success=False)
+    with Session(engine) as db:
+        row=db.execute(text("SELECT status,lease_owner FROM processing_tasks WHERE id=:id"),{"id":first["id"]}).one()
+        assert row.status=="retry" and row.lease_owner is None
+        db.execute(text("UPDATE processing_tasks SET available_at=now()-interval '1 second',attempts=4 WHERE id=:id"),{"id":first["id"]})
+        db.commit()
+    third=claim_task(engine,"route",workspace_id=workspace)
+    assert third["attempts"]==5
+    assert settle_task(engine,third["id"],third["lease_owner"],success=False)
+    with Session(engine) as db:
+        assert db.execute(text("SELECT status FROM processing_tasks WHERE id=:id"),{"id":third["id"]}).scalar_one()=="dead"
+    assert claim_task(engine,"route",workspace_id=workspace) is None
+    client.close()
+
+
+def test_ss046_modality_pools_and_fusion_gate(monkeypatch):
+    from sqlalchemy import text
+    from app.processing_queue import claim_task,settle_task
+    from app.batch_boundary import release_ready_batch
+    settings=get_settings().model_copy(update={"comment_ingestion_enabled":True,
+        "facebook_token_encryption_key":Fernet.generate_key().decode()})
+    monkeypatch.setattr(ingestion,"get_settings",lambda:settings)
+    client,workspace=account()
+    conn_id,post_id=fixture_page(workspace,settings)
+    engine=get_engine()
+    with Session(engine) as db:
+        job=CommentIngestionJob(workspace_id=workspace,connection_id=conn_id,post_id=post_id,
+                               execution_kind="analysis",sync_mode="history",status="pending")
+        db.add(job)
+        db.commit()
+        job_id=job.id
+    monkeypatch.setattr(ingestion_worker,"fetch_comment_batch",lambda *a,**k:{"comments":[
+        {"id":"one","message":"text with video","attachment":{"media_type":"video"}}],"next_cursor":None})
+    assert ingestion_worker.process_one_page(engine,settings,allow_analysis=True)
+    assert claim_task(engine,"fusion",workspace_id=workspace) is None
+    first=claim_task(engine,"text",workspace_id=workspace)
+    video=claim_task(engine,"video",workspace_id=workspace)
+    assert first and video and first["batch_id"]==video["batch_id"]
+    with pytest.raises(ValueError,match="writer"):
+        settle_task(engine,first["id"],first["lease_owner"],success=True)
+    def synthetic_writer(db,task):
+        db.execute(text("""UPDATE analysis_batch_stages SET status='succeeded' WHERE batch_id=:batch_id
+            AND comment_id=:comment_id AND content_version=:content_version AND stage=:pool"""),task)
+    assert settle_task(engine,first["id"],first["lease_owner"],success=True,writer=synthetic_writer)
+    assert claim_task(engine,"fusion",workspace_id=workspace) is None
+    assert settle_task(engine,video["id"],video["lease_owner"],success=True,writer=synthetic_writer)
+    fusion=claim_task(engine,"fusion",workspace_id=workspace)
+    assert fusion
+    assert settle_task(engine,fusion["id"],fusion["lease_owner"],success=True,writer=synthetic_writer)
+    # Stage completion is not a fabricated member result.
+    assert not release_ready_batch(engine,job_id)
+    assert client.delete("/facebook/connection",params={"connection_id":str(conn_id)},headers={"Origin":ORIGIN}).status_code==200
+    client.close()
