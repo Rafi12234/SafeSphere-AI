@@ -58,17 +58,17 @@ jobs:
           python -m alembic upgrade head
       - name: Start isolated private S3-compatible storage
         run: |
-          docker run -d --name safesphere-minio -p 127.0.0.1:9000:9000 \
+          docker run -d --name safesphere-silo -p 127.0.0.1:9000:9000 \
             -e MINIO_ROOT_USER=media-ci-access -e MINIO_ROOT_PASSWORD=media-ci-secret-only \
-            quay.io/minio/minio:RELEASE.2025-09-07T16-13-09Z server /data
+            docker.io/pgsty/silo:RELEASE.2026-12-07T07-00-00Z server /data
           for i in $(seq 1 40); do
             if curl --fail --silent http://127.0.0.1:9000/minio/health/ready; then exit 0; fi
             sleep 1
           done
-          docker logs safesphere-minio
+          docker logs safesphere-silo
           exit 1
       - name: Test real private object transport and scoped capture/playback
         run: python -m pytest -q tests/test_private_storage_integration.py
       - name: Remove isolated storage container
         if: always()
-        run: docker rm -f safesphere-minio || true
+        run: docker rm -f safesphere-silo || true
