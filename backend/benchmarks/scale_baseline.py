@@ -160,6 +160,7 @@ def run():
     if Path("/proc/meminfo").exists():
         report["memory"]=Path("/proc/meminfo").read_text().splitlines()[0]
     out=Path("scale-report.json")
+    misses=[]
     with patch.object(ingestion,"get_settings",return_value=settings),TestClient(app,base_url=ORIGIN) as client:
         signup=client.post("/auth/register",headers={"Origin":ORIGIN},json={"email":"bench-"+uuid4().hex+"@example.org",
             "password":"synthetic-bench-password","display_name":"Synthetic benchmark"})
@@ -195,6 +196,7 @@ def run():
                 progress=data["posts"][0]["progress"]
                 assert progress["saved_unique"]==target and progress["analysis"] is None
             first=timed_requests(client,"GET",base,concurrency=1,samples=1,check=page_check)
+            cold_concurrent=timed_requests(client,"GET",base,check=page_check,samples=10)
             reads=timed_requests(client,"GET",base,check=page_check)
             filtered=timed_requests(client,"GET",base+"&content_type=gif",check=page_check)
             deep=timed_requests(client,"GET",base+"&cursor="+cursor,check=page_check)
@@ -204,15 +206,19 @@ def run():
                 assert ingestion_worker.process_one_page(engine,settings)
             batch=mock_batch(engine,scope,settings,target)
             row={"comments":target,"seed_seconds":seed_s,"db_bytes":db_bytes,"seeded_rows":dict(sizes),
-                 "first_single":first,"first_page":reads,"filtered_page":filtered,"deep_page":deep,
+                 "first_single":first,"cold_concurrent":cold_concurrent,"first_page":reads,"filtered_page":filtered,"deep_page":deep,
                  "summary":stats,"enqueue":enqueue,"mock_batch":batch,
                  "plans":{"all":plan(engine,scope),"gif":plan(engine,scope,filtered=True)}}
             report["scales"].append(row)
             out.write_text(json.dumps(report,indent=2,default=str),encoding="utf-8")
             print("SCALE_RESULT "+json.dumps(row,default=str),flush=True)
-            assert reads["p95_ms"]<500 and filtered["p95_ms"]<500 and deep["p95_ms"]<500
-            assert stats["p95_ms"]<1000 and enqueue["p95_ms"]<500
-    print("SCALE_COMPLETE "+json.dumps({"scales":[x["comments"] for x in report["scales"]],"postgres":version,"cpu_count":report["cpu_count"],"memory":report.get("memory")}),flush=True)
+            for name,measurement,target_ms in (("first",reads,500),("filtered",filtered,500),("deep",deep,500),("summary",stats,1000),("enqueue",enqueue,500)):
+                if measurement["p95_ms"]>=target_ms:
+                    misses.append({"comments":target,"metric":name,"p95_ms":measurement["p95_ms"],"target_ms":target_ms})
+            report["threshold_misses"]=misses
+            out.write_text(json.dumps(report,indent=2,default=str),encoding="utf-8")
+    print("SCALE_COMPLETE "+json.dumps({"scales":[x["comments"] for x in report["scales"]],"postgres":version,"cpu_count":report["cpu_count"],"memory":report.get("memory"),"threshold_misses":misses}),flush=True)
+    assert not misses, f"Scale acceptance target misses: {misses}"
 
 if __name__=="__main__":
     run()
