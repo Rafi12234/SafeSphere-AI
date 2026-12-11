@@ -23,6 +23,7 @@ from .batch_boundary import ACTIVE_JOB_STATUSES
 from .run_state import owns_post
 from .reconciliation import has_history, schedule_json, scheduler_ready
 from .stored_media import page_media,view_attachment
+from .progress_statistics import post_progress
 from .db import get_db
 from .facebook import _require_origin, _workspace_context
 from .models import AuditLog, CommentIngestionJob, SocialComment, SocialPost, Workspace, PostSyncState, SocialAuthor, PostSyncSchedule
@@ -235,7 +236,8 @@ def selected_post_ingestion_status(
         return {"enabled": False, "posts": []}
     if len(set(post_ids)) != len(post_ids):
         raise HTTPException(422, "Duplicate post IDs are not allowed")
-    connection, _ = _authorized_posts(db, workspace_id, post_ids)
+    connection, posts = _authorized_posts(db, workspace_id, post_ids)
+    progress = post_progress(db,workspace_id,connection.id,posts)
     rows = db.execute(
         select(PostSyncState, CommentIngestionJob)
         .outerjoin(CommentIngestionJob, and_(
@@ -257,6 +259,7 @@ def selected_post_ingestion_status(
         state, job = by_post.get(post_id, (None, None))
         result.append({
             "post_id": str(post_id),
+            "progress": progress[post_id],
             "status": state.status if state else "not_imported",
             "last_checkpoint_at": _iso(state.last_checkpoint_at) if state else None,
             "last_success_at": _iso(state.last_success_at) if state else None,

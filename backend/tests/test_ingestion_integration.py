@@ -850,6 +850,9 @@ def test_ss050_5302_comments_54_sequential_batches(monkeypatch):
         job=db.get(CommentIngestionJob,jid)
         assert job.status=="completed" and job.pages_fetched==54 and job.comments_fetched==5302
         assert db.execute(text("SELECT count(*) FROM analysis_run_current WHERE job_id=:j AND outcome='analyzed'"),{"j":jid}).scalar_one()==5302
+        assert db.execute(text("SELECT total FROM analysis_run_statistics WHERE job_id=:j AND outcome='analyzed'"),{"j":jid}).scalar_one()==5302
+        assert db.execute(text("SELECT history_closed FROM analysis_runs WHERE job_id=:j"),{"j":jid}).scalar_one()==54
+        assert db.execute(text("SELECT sum(total) FROM post_statistics WHERE post_id=:p"),{"p":post}).scalar_one()==5302
         assert db.execute(text("SELECT count(*) FROM analysis_batches WHERE job_id=:j AND status='closed'"),{"j":jid}).scalar_one()==54
     client.close()
 
@@ -936,3 +939,39 @@ def test_ss050_fresh_supersession_pause_budget_and_reuse(monkeypatch):
     assert calls==[None,"second"]
     assert control_run(engine,jid,"stop")
     client.close()
+
+
+def test_ss048_saved_counts_version_updates_and_tenant_scope(monkeypatch):
+    from sqlalchemy import text
+    settings=get_settings().model_copy(update={"comment_ingestion_enabled":True,
+        "facebook_token_encryption_key":Fernet.generate_key().decode()})
+    monkeypatch.setattr(ingestion,"get_settings",lambda:settings)
+    client,w=account()
+    c,p=fixture_page(w,settings)
+    engine=get_engine()
+    with Session(engine) as db:
+        db.get(SocialPost,p).comment_count=999
+        db.commit()
+    def ingest(rows):
+        monkeypatch.setattr(ingestion_worker,"fetch_comment_batch",lambda *a,**k:{"comments":rows,"next_cursor":None})
+        assert client.post("/ingestion/jobs",json={"post_ids":[str(p)]},headers={"Origin":ORIGIN}).status_code==202
+        assert ingestion_worker.process_one_page(engine,settings)
+    def progress():
+        response=client.get("/ingestion/posts/status",params={"post_ids":str(p)})
+        assert response.status_code==200
+        return response.json()["posts"][0]["progress"]
+    ingest([{"id":"one","message":"text"},{"id":"two","attachment":{"media_type":"image"}}])
+    first=progress()
+    assert first["saved_unique"]==2 and first["versioned_unique"]==2 and first["provider_reported"]==999
+    assert first["by_type"]["text"]==first["by_type"]["image"]==1 and first["analysis"] is None
+    ingest([{"id":"one","message":"edited"},{"id":"two","message":"added text","attachment":{"media_type":"image"}}])
+    second=progress()
+    assert second["saved_unique"]==2 and second["by_type"]["mixed"]==1 and second["by_type"]["image"]==0
+    other,_=account()
+    assert other.get("/ingestion/posts/status",params={"post_ids":str(p)}).status_code==404
+    with Session(engine) as db:
+        row=db.scalar(select(SocialComment).where(SocialComment.post_id==p,SocialComment.provider_comment_id=="one"))
+        row.source_status="unavailable"
+        db.commit()
+    assert progress()["available_unique"]==1
+    client.close();other.close()
