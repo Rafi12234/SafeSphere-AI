@@ -22,7 +22,7 @@ from test_ingestion_integration import account, fixture_page, ORIGIN
 
 pytestmark = pytest.mark.skipif(
     os.getenv("SAFESPHERE_RUN_S3_TESTS") != "1",
-    reason="Requires isolated PostgreSQL and local MinIO",
+    reason="Requires isolated PostgreSQL and local S3-compatible storage",
 )
 
 def test_capture_and_playback_real_s3_protocol(monkeypatch):
@@ -107,7 +107,7 @@ def test_capture_and_playback_real_s3_protocol(monkeypatch):
             full = client.get(path)
             assert full.status_code == 200 and full.content == payload
             assert full.headers["content-type"] == mime
-            assert full.headers["cache-control"] == "private, no-store"
+            assert {directive.strip().lower() for directive in full.headers["cache-control"].split(",")} == {"private", "no-store"}
             part = client.get(path, headers={"Range": "bytes=1-3"})
             assert part.status_code == 206 and part.content == payload[1:4]
             assert part.headers["content-range"] == f"bytes 1-3/{len(payload)}"
