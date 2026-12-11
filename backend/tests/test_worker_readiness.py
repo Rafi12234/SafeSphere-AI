@@ -17,7 +17,7 @@ def fake_engine(revisions):
     return engine, connection
 
 
-@pytest.mark.parametrize("revision", ["0015_progress_statistics", "0016_future"])
+@pytest.mark.parametrize("revision", ["0016_fault_hardening", "0017_future"])
 def test_preflight_checks_schema_without_claiming_jobs(monkeypatch, revision):
     monkeypatch.setattr(worker, "require_facebook_setup", lambda settings: None)
     engine, conn = fake_engine([revision])
@@ -29,7 +29,7 @@ def test_preflight_checks_schema_without_claiming_jobs(monkeypatch, revision):
         assert "LIMIT" in str(call.args[0])
 
 
-@pytest.mark.parametrize("revisions", [[], ["0001_baseline"], ["0002_comment_ingestion"], ["0003_comment_attachments"], ["0004_comment_versions"], ["0005_comment_filter_index"], ["0006_security_lifecycle"], ["0007_author_metadata"], ["0008_meta_rate_buckets"], ["0009_reconciliation"], ["0010_batch_foundation"], ["0011_webhook_inbox"], ["0012_private_media"], ["0013_processing_queue"], ["0014_analysis_runs"], ["a", "b"]])
+@pytest.mark.parametrize("revisions", [[], ["0001_baseline"], ["0002_comment_ingestion"], ["0003_comment_attachments"], ["0004_comment_versions"], ["0005_comment_filter_index"], ["0006_security_lifecycle"], ["0007_author_metadata"], ["0008_meta_rate_buckets"], ["0009_reconciliation"], ["0010_batch_foundation"], ["0011_webhook_inbox"], ["0012_private_media"], ["0013_processing_queue"], ["0014_analysis_runs"], ["0015_progress_statistics"], ["a", "b"]])
 def test_preflight_rejects_old_or_invalid_revision(monkeypatch, revisions):
     monkeypatch.setattr(worker, "require_facebook_setup", lambda settings: None)
     engine, _ = fake_engine(revisions)
