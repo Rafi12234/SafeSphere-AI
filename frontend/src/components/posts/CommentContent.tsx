@@ -8,6 +8,8 @@ export type CommentAttachmentData = {
   preview_url: string | null;
   source_url: string | null;
   playback_url?: string | null;
+  capture_status?: string;
+  stored_media?: boolean;
   target_url: string | null;
   target_id: string | null;
   width: number | null;
@@ -38,14 +40,14 @@ function AttachmentPreview({ attachment, stored }: { attachment: CommentAttachme
   const label = type === "gif" ? "GIF" : type === "image" ? "Image" : type === "video" ? "Video" : "Media attachment";
   return (
     <div className="mt-2 space-y-2">
-      <p className="text-xs font-medium">{label}{videoStatus}{type === "gif" && (!source || gifFailed) ? " · preview only" : ""}</p>
+      <p className="text-xs font-medium">{label}{attachment.stored_media ? " · Saved media" : stored ? " · Temporary or unavailable source" : ""}{videoStatus}{type === "gif" && (!source || gifFailed) ? " · preview only" : ""}</p>
       {playable ? (
         <video src={playback || undefined} poster={preview || undefined} controls playsInline preload="none" className="max-h-80 max-w-full rounded-md border" onError={(event) => setVideoError(event.currentTarget.error?.code ?? 0)} />
       ) : imageUrl && !failed ? (
         // eslint-disable-next-line @next/next/no-img-element -- signed provider URLs expire and must not be optimized/cached by Next
         <img src={imageUrl} alt={label + " from Facebook comment"} loading="lazy" referrerPolicy="no-referrer" className="max-h-80 max-w-full rounded-md border object-contain" onError={() => { if (type === "gif" && source && source !== preview && !gifFailed && preview) setGifFailed(true); else setFailed(true); }} />
       ) : (
-        <p className="text-xs text-muted-foreground">Media preview unavailable or expired. {stored ? "Open the original comment; refreshing saved rows does not renew Meta URLs." : "Refresh the live page or open the original comment."}</p>
+        <p className="text-xs text-muted-foreground">Media preview unavailable or expired. {attachment.stored_media ? "The saved file could not be read." : stored ? "Open the original comment; uncaptured sources may expire." : "Refresh the live page or open the original comment."}</p>
       )}
       {type === "video" && source && (
         <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
@@ -56,10 +58,10 @@ function AttachmentPreview({ attachment, stored }: { attachment: CommentAttachme
         </div>
       )}
       {type === "video" && videoError !== null && (
-        <p role="status" className="text-xs text-muted-foreground">{videoErrorMessage} (Media error {videoError}). {stored ? "The stored source may have expired. Open the original or explicitly refresh authorized history." : "Refresh the live page for a new source URL."}</p>
+        <p role="status" className="text-xs text-muted-foreground">{videoErrorMessage} (Media error {videoError}). {attachment.stored_media ? "The private stored file could not be played." : stored ? "The temporary source may have expired." : "Refresh the live page for a new source URL."}</p>
       )}
       {type === "video" && !source && (
-        <p className="text-xs text-muted-foreground">Meta did not provide a usable direct video URL. Only the preview and original attachment can be shown.</p>
+        <p className="text-xs text-muted-foreground">No usable video source is currently available.</p>
       )}
       {attachment.target_url && (
         <a href={attachment.target_url} target="_blank" rel="noopener noreferrer" className="text-xs underline underline-offset-2">Open attachment</a>

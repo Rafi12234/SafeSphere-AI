@@ -14,6 +14,7 @@ from .comments import router as comments_router
 from .ingestion import router as ingestion_router
 from .scans import router as scans_router
 from .webhooks import router as webhook_router
+from .stored_media import router as media_router
 from .config import get_settings
 from .db import get_db
 
@@ -67,3 +68,5 @@ app.include_router(lifecycle_router)
 app.include_router(authors_router)
 
 app.include_router(webhook_router)
+
+app.include_router(media_router)

@@ -653,3 +653,63 @@ def test_ss044_exact_version_capture_and_scoped_dedup(monkeypatch):
     assert client.delete("/facebook/connection",params={"connection_id":str(conn_id)},headers={"Origin":ORIGIN}).status_code==200
     assert not process_one_media(engine,settings,storage_factory=MemoryStore,downloader=download)
     client.close()
+
+
+def test_ss045_private_playback_is_scoped_and_current(monkeypatch):
+    import hashlib
+    from datetime import datetime,timedelta,timezone
+    from io import BytesIO
+    from sqlalchemy import text
+    from app import stored_media
+    from app.media_storage import object_key
+    settings=get_settings().model_copy(update={"comment_ingestion_enabled":True,
+        "media_storage_enabled":True,"media_s3_bucket":"private-ci","media_s3_access_key":"ci-access",
+        "media_s3_secret_key":"ci-secret","facebook_token_encryption_key":Fernet.generate_key().decode()})
+    monkeypatch.setattr(ingestion,"get_settings",lambda:settings)
+    monkeypatch.setattr(stored_media,"get_settings",lambda:settings)
+    client,workspace=account()
+    conn_id,post_id=fixture_page(workspace,settings)
+    engine=get_engine()
+    source={"id":"vid","attachment":{"media_type":"video","source_url":"https://scontent.fbcdn.net/video.mp4"}}
+    monkeypatch.setattr(ingestion_worker,"fetch_comment_batch",lambda *a,**k:{"comments":[source],"next_cursor":None})
+    assert client.post("/ingestion/jobs",json={"post_ids":[str(post_id)]},headers={"Origin":ORIGIN}).status_code==202
+    assert ingestion_worker.process_one_page(engine,settings)
+    payload=b"1234ftypmp42"
+    sha=hashlib.sha256(payload).hexdigest()
+    key=object_key(workspace,conn_id,sha)
+    with Session(engine) as db:
+        asset=db.execute(text("""INSERT INTO media_assets(workspace_id,connection_id,sha256_hex,storage_key,mime_type,file_size_bytes,status,ready_at)
+          VALUES(:w,:c,:sha,:key,'video/mp4',:size,'ready',now()) RETURNING id"""),
+          {"w":workspace,"c":conn_id,"sha":sha,"key":key,"size":len(payload)}).scalar_one()
+        media=db.execute(text("""UPDATE comment_media SET asset_id=:a,storage_key=:key,sha256_hex=:sha,mime_type='video/mp4',
+          file_size_bytes=:size,capture_status='ready',captured_at=now(),retention_until=now()+interval '1 day'
+          WHERE post_id=:p RETURNING id"""),{"a":asset,"key":key,"sha":sha,"size":len(payload),"p":post_id}).scalar_one()
+        db.commit()
+    calls=[]
+    class FakeStore:
+        def __init__(self,settings): pass
+        def open_verified(self,k,h,size,mime,selection):
+            assert (k,h,size,mime)==(key,sha,len(payload),"video/mp4")
+            calls.append(selection)
+            return BytesIO(payload if selection is None else payload[selection[0]:selection[1]+1])
+    monkeypatch.setattr(stored_media,"PrivateStorage",FakeStore)
+    saved=client.get(f"/ingestion/posts/{post_id}/comments").json()["comments"][0]["attachment"]
+    path=f"/media/{media}/content"
+    assert saved["stored_media"] and saved["playback_url"]=="/api"+path and saved["preview_url"] is None
+    full=client.get(path)
+    assert full.status_code==200 and full.content==payload
+    partial=client.get(path,headers={"Range":"bytes=1-3"})
+    assert partial.status_code==206 and partial.content==payload[1:4] and partial.headers["content-range"]==f"bytes 1-3/{len(payload)}"
+    assert client.get(path,headers={"Range":"bytes=99-"}).status_code==416
+    outsider,_=account()
+    assert outsider.get(path).status_code==404
+    assert calls==[None,(1,3)]
+    with Session(engine) as db:
+        db.execute(text("UPDATE comment_media SET retention_until=now()-interval '1 day' WHERE id=:id"),{"id":media})
+        db.commit()
+    assert client.get(path).status_code==404
+    # An expired stored object never falls back to a temporary Meta source.
+    expired=client.get(f"/ingestion/posts/{post_id}/comments").json()["comments"][0]["attachment"]
+    assert expired["source_url"] is None and expired["capture_status"]=="unavailable"
+    client.close()
+    outsider.close()
