@@ -127,7 +127,7 @@ function SavedCommentBrowser({ postId, state, advanced }: { postId: string; stat
             }}>Next 50</Button>
         </div>
       </div>
-      <p className="text-xs text-muted-foreground">Some older media may no longer play because Facebook links can expire.</p>
+      <p className="text-xs text-muted-foreground">Captured media plays from private storage. Uncaptured Facebook links may expire.</p>
     </section>
   );
 }

@@ -21,7 +21,7 @@ from .authors import author_view
 from .comment_versions import sync_state
 from .batch_boundary import ACTIVE_JOB_STATUSES
 from .reconciliation import has_history, schedule_json, scheduler_ready
-from .comments import attachment_for_view
+from .stored_media import page_media,view_attachment
 from .db import get_db
 from .facebook import _require_origin, _workspace_context
 from .models import AuditLog, CommentIngestionJob, SocialComment, SocialPost, Workspace, PostSyncState, SocialAuthor, PostSyncSchedule
@@ -338,6 +338,7 @@ def list_stored_comments(
     rows = _timeline_page(db, criteria, limit + 1, position)
     has_more = len(rows) > limit
     visible = rows[:limit]
+    media = page_media(db,workspace_id,connection.id,post_id,visible)
     author_ids = {comment.author_id for comment in visible if comment.author_id is not None}
     authors = {author.id: author for author in db.scalars(select(SocialAuthor).where(
         SocialAuthor.id.in_(author_ids), SocialAuthor.workspace_id == workspace_id,
@@ -351,7 +352,7 @@ def list_stored_comments(
             "id": str(comment.id),
             "message": comment.comment_text,
             "content_type": comment.content_type,
-            "attachment": attachment_for_view(comment.attachment_metadata, settings, workspace_id, comment.connection_id, comment.post_id),
+            "attachment": view_attachment(comment,media,settings,workspace_id,comment.connection_id,comment.post_id),
             "permalink": comment.permalink,
             "author_name": comment.author_display_name,
             "author": author_view(authors.get(comment.author_id)),

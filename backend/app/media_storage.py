@@ -90,3 +90,27 @@ class PrivateStorage:
             head=self._head(key)
         if not self._matches(head,sha,size,mime):
             raise StorageError("Stored object integrity metadata mismatch")
+
+
+    def open_verified(self,key,sha,size,mime,selection=None):
+        params={"Bucket":self.bucket,"Key":key}
+        if selection is not None:
+            start,end=selection
+            params["Range"]=f"bytes={start}-{end}"
+        try:
+            result=self.client.get_object(**params)
+        except (ClientError,BotoCoreError):
+            raise StorageError("Private media read failed") from None
+        body=result.get("Body")
+        expected=size if selection is None else end-start+1
+        expected_range=None if selection is None else f"bytes {start}-{end}/{size}"
+        expected_status=200 if selection is None else 206
+        if (body is None or result.get("ContentLength")!=expected or result.get("ContentType")!=mime
+            or result.get("Metadata",{}).get("sha256")!=sha
+            or result.get("ContentRange")!=expected_range
+            or result.get("ResponseMetadata",{}).get("HTTPStatusCode")!=expected_status
+            or result.get("ContentEncoding") not in (None,"identity")):
+            if body is not None:
+                body.close()
+            raise StorageError("Private media response metadata mismatch")
+        return body
