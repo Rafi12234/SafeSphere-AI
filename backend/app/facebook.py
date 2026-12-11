@@ -82,6 +82,8 @@ def _audit(db: Session, workspace_id: UUID, user_id: UUID, event: str, connectio
 
 
 def cancel_connection_jobs(db, workspace_id, connection_id, now):
+    # Stop pending media captures. Reserved objects remain tracked for privacy review.
+    db.execute(text("UPDATE comment_media SET capture_status='cancelled',capture_lease_owner=NULL,capture_lease_until=NULL,capture_error='Page authorization revoked' WHERE workspace_id=:w AND connection_id=:c AND capture_status IN ('pending','running','retry')"), {"w":workspace_id,"c":connection_id})
     # Webhook opt-out and event cancellation share the workspace lock.
     db.execute(text("UPDATE post_webhook_subscriptions SET enabled=false,updated_at=:now WHERE workspace_id=:w AND connection_id=:c"), {"now":now,"w":workspace_id,"c":connection_id})
     db.execute(text("UPDATE webhook_events SET status='cancelled',lease_owner=NULL,lease_until=NULL,finished_at=:now WHERE workspace_id=:w AND connection_id=:c AND status IN ('pending','retry','running')"), {"now":now,"w":workspace_id,"c":connection_id})

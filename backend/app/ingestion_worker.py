@@ -240,8 +240,8 @@ def check_worker_ready(engine, settings: Settings) -> None:
             # A revision marker alone is insufficient: verify mapped columns
             # on the real relations used by the worker, without reading rows.
             revisions = connection.execute(text("SELECT version_num FROM alembic_version")).scalars().all()
-            if len(revisions) != 1 or revisions[0] in ("0001_baseline", "0002_comment_ingestion", "0003_comment_attachments", "0004_comment_versions", "0005_comment_filter_index", "0006_security_lifecycle", "0007_author_metadata", "0008_meta_rate_buckets", "0009_reconciliation", "0010_batch_foundation"):
-                raise RuntimeError("Ingestion schema revision 0011 or compatible successor required")
+            if len(revisions) != 1 or revisions[0] in ("0001_baseline", "0002_comment_ingestion", "0003_comment_attachments", "0004_comment_versions", "0005_comment_filter_index", "0006_security_lifecycle", "0007_author_metadata", "0008_meta_rate_buckets", "0009_reconciliation", "0010_batch_foundation", "0011_webhook_inbox"):
+                raise RuntimeError("Ingestion schema revision 0012 or compatible successor required")
             for model in (CommentIngestionJob, SocialConnection, SocialPost, SocialAuthor, SocialComment, PostSyncState, CommentVersion, OutboxEvent, PostSyncSchedule):
                 connection.execute(select(model).limit(0))
             connection.execute(text("SELECT bucket_key,scope,next_allowed_at,cooldown_until FROM meta_rate_buckets LIMIT 0"))
@@ -250,6 +250,9 @@ def check_worker_ready(engine, settings: Settings) -> None:
             connection.execute(text("SELECT batch_id,comment_id,content_version,stage,status FROM analysis_batch_stages LIMIT 0"))
             connection.execute(text("SELECT id,post_id,event_key,status,lease_owner FROM webhook_events LIMIT 0"))
             connection.execute(text("SELECT post_id,workspace_id,connection_id,enabled FROM post_webhook_subscriptions LIMIT 0"))
+            connection.execute(text("SELECT id,asset_id,content_version,capture_status,capture_lease_owner FROM comment_media LIMIT 0"))
+            connection.execute(text("SELECT id,workspace_id,connection_id,sha256_hex,storage_key,status FROM media_assets LIMIT 0"))
+            connection.execute(text("SELECT id,asset_id,kind,processor_version FROM media_derivatives LIMIT 0"))
     except Exception:
         # DB exception strings can include credentials or internal addresses.
         raise RuntimeError("Ingestion database is unreachable or schema is incompatible. Verify reviewed migrations.") from None

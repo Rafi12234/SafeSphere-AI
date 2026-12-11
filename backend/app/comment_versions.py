@@ -230,4 +230,13 @@ def persist_page(db, job, comments, now):
         db.execute(insert(CommentVersion).values(versions))
     if events:
         db.execute(insert(OutboxEvent).values(events))
+    # Current version occurrence is created transactionally even if capture is disabled.
+    # No copied signed URL: capture may only use current exact-version metadata.
+    media_rows = [{**scope,"id":cid,"v":version,"kind":snap["attachment"]["media_type"]}
+                  for cid,version,snap in counts.members if isinstance(snap.get("attachment"),dict)
+                  and snap["attachment"].get("media_type") in ("image","gif","video")]
+    if media_rows:
+        db.execute(text("""INSERT INTO comment_media(workspace_id,connection_id,post_id,comment_id,content_version,media_type,capture_status)
+            VALUES (:workspace_id,:connection_id,:post_id,:id,:v,:kind,'pending')
+            ON CONFLICT(comment_id,content_version) WHERE content_version IS NOT NULL DO NOTHING"""),media_rows)
     return counts
