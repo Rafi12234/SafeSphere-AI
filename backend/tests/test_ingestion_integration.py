@@ -449,6 +449,9 @@ def test_d13_analysis_barrier_is_separate_from_preparation(monkeypatch):
         job=CommentIngestionJob(workspace_id=workspace,connection_id=conn_id,post_id=post_id,
                                 execution_kind="analysis",sync_mode="history",status="pending")
         db.add(job)
+        db.flush()
+        from app.run_state import register_synthetic_run
+        register_synthetic_run(db,job,configuration_key="a"*64,budget_approved=True)
         db.commit()
         job_id=job.id
     calls=[]
@@ -524,6 +527,9 @@ def test_d13_disconnect_cancels_waiting_batch(monkeypatch):
         job=CommentIngestionJob(workspace_id=workspace,connection_id=conn_id,post_id=post_id,
                                execution_kind="analysis",sync_mode="history",status="pending")
         db.add(job)
+        db.flush()
+        from app.run_state import register_synthetic_run
+        register_synthetic_run(db,job,configuration_key="a"*64,budget_approved=True)
         db.commit()
         job_id=job.id
     monkeypatch.setattr(ingestion_worker,"fetch_comment_batch",lambda *a,**k:{"comments":[{"id":"a","message":"CI"}],"next_cursor":"next"})
@@ -771,6 +777,9 @@ def test_ss046_modality_pools_and_fusion_gate(monkeypatch):
         job=CommentIngestionJob(workspace_id=workspace,connection_id=conn_id,post_id=post_id,
                                execution_kind="analysis",sync_mode="history",status="pending")
         db.add(job)
+        db.flush()
+        from app.run_state import register_synthetic_run
+        register_synthetic_run(db,job,configuration_key="a"*64,budget_approved=True)
         db.commit()
         job_id=job.id
     monkeypatch.setattr(ingestion_worker,"fetch_comment_batch",lambda *a,**k:{"comments":[

@@ -138,6 +138,9 @@ def _handle_failure(engine, job_id: UUID, owner: str, reason: str, *, retryable:
             job.status = "failed"
             job.coverage = "incomplete"
             job.finished_at = now
+            if job.execution_kind=="analysis":
+                db.execute(text("UPDATE analysis_runs SET status='paused',updated_at=:now WHERE job_id=:j AND status='active'"),
+                    {"j":job.id,"now":now})
         sync_state(db, job, now)
         db.commit()
 

@@ -1,9 +1,9 @@
 """Bounded fresh-comment hydration for retrieval-only preparation.
 
 A signed notification is a hint to read current content, never an instruction
-to blindly overwrite or delete. No analysis-controlled job is modified yet.
-History conflicts defer the event; checkpoint fencing prevents a read racing
-a just-completed history page. Future SS-050 integrates the fresh analysis lane.
+to blindly overwrite or delete. The explicitly enabled internal analysis lane
+may hydrate while history awaits its barrier; in-flight historical reads defer.
+Default production preparation worker still does not activate analysis.
 """
 from datetime import datetime, timezone
 from uuid import uuid4
@@ -23,7 +23,7 @@ from .webhooks import allowed, configured, valid_id
 
 ACTIVE = "'pending','running','retry','awaiting_analysis'"
 
-def _claim(engine):
+def _claim(engine,allow_analysis=False):
     owner=uuid4().hex
     with Session(engine) as db:
         try:
@@ -34,8 +34,11 @@ def _claim(engine):
                     WHERE other.post_id=e.post_id AND other.id<>e.id AND other.status='running')
                   AND NOT EXISTS (SELECT 1 FROM comment_ingestion_jobs j
                     WHERE j.post_id=e.post_id AND j.workspace_id=e.workspace_id
-                      AND j.status IN ("""+ACTIVE+"""))
-                ORDER BY e.available_at,e.id LIMIT 1 FOR UPDATE OF e SKIP LOCKED""")).scalar_one_or_none()
+                      AND j.status IN ("""+ACTIVE+""") AND NOT (:allow_analysis AND j.status='awaiting_analysis'
+                        AND EXISTS(SELECT 1 FROM analysis_runs r WHERE r.job_id=j.id AND r.status='active' AND r.monitor_enabled AND r.budget_approved)))
+                  AND NOT EXISTS(SELECT 1 FROM analysis_runs r WHERE r.workspace_id=e.workspace_id AND r.post_id=e.post_id
+                    AND r.status IN ('active','paused') AND NOT (:allow_analysis AND r.status='active' AND r.monitor_enabled AND r.budget_approved))
+                ORDER BY e.available_at,e.id LIMIT 1 FOR UPDATE OF e SKIP LOCKED"""),{"allow_analysis":allow_analysis}).scalar_one_or_none()
             if row is None:
                 return None
             e=db.execute(text("""UPDATE webhook_events SET status='running',
@@ -63,9 +66,16 @@ def _checkpoint(db,e):
     state=db.get(PostSyncState,e["post_id"])
     return None if state is None else state.last_checkpoint_at
 
-def _active(db,e):
-    return db.execute(text("SELECT EXISTS(SELECT 1 FROM comment_ingestion_jobs WHERE post_id=:p AND workspace_id=:w AND status IN ("+ACTIVE+"))"),
-        {"p":e["post_id"],"w":e["workspace_id"]}).scalar_one()
+def _active(db,e,*,allow_analysis=False,lock=False):
+    params={"p":e["post_id"],"w":e["workspace_id"]}
+    jobs=db.execute(text("SELECT id,status FROM comment_ingestion_jobs WHERE post_id=:p AND workspace_id=:w AND status IN ("+ACTIVE+")"+(" FOR UPDATE" if lock else "")),params).mappings().all()
+    run=db.execute(text("""SELECT job_id,status,monitor_enabled,budget_approved FROM analysis_runs
+        WHERE workspace_id=:w AND post_id=:p AND status IN ('active','paused')"""),params).mappings().one_or_none()
+    allowed_run=bool(allow_analysis and run and run["status"]=="active" and run["monitor_enabled"] and run["budget_approved"])
+    if run and not allowed_run:
+        return True
+    return any(not (allowed_run and j["id"]==run["job_id"] and j["status"]=="awaiting_analysis") for j in jobs)
+
 
 def _finish(db,e,status,error=None,delay=0,charge=False):
     db.execute(text("""UPDATE webhook_events SET status=:status,last_error=:error,
@@ -75,17 +85,18 @@ def _finish(db,e,status,error=None,delay=0,charge=False):
         WHERE id=:id AND lease_owner=:owner AND status='running'"""),
         {"status":status,"error":error,"charge":int(charge),"delay":float(delay),"id":e["id"],"owner":e["lease_owner"]})
 
-def _commit(engine,e,record,credential,checkpoint,error=None):
+def _commit(engine,e,record,credential,checkpoint,error=None,*,allow_analysis=False):
     with Session(engine) as db:
         # Same workspace lock order as disconnect, opt-out and manual enqueue.
         db.scalar(select(Workspace).where(Workspace.id==e["workspace_id"]).with_for_update())
+        blocked=_active(db,e,allow_analysis=allow_analysis,lock=True)
         row=db.execute(text("SELECT status,lease_owner,lease_until FROM webhook_events WHERE id=:id FOR UPDATE"),{"id":e["id"]}).mappings().one_or_none()
         if row is None or row["status"]!="running" or row["lease_owner"]!=e["lease_owner"] or row["lease_until"]<=datetime.now(timezone.utc):
             return
         scope=_scope(db,e)
         if scope is None or (credential is not None and scope[0].encrypted_token!=credential):
             _finish(db,e,"cancelled","Page authorization changed")
-        elif _active(db,e) or _checkpoint(db,e)!=checkpoint:
+        elif blocked or _checkpoint(db,e)!=checkpoint:
             _finish(db,e,"retry","History changed during hydration",5)
         elif error is not None:
             if error.local_budget:
@@ -110,10 +121,10 @@ def _commit(engine,e,record,credential,checkpoint,error=None):
                 _finish(db,e,"review","Comment scope conflict")
         db.commit()
 
-def process_one_event(engine,settings):
+def process_one_event(engine,settings,*,allow_analysis=False):
     if not (configured(settings) and settings.meta_gateway_enabled and settings.comment_ingestion_enabled):
         return False
-    e=_claim(engine)
+    e=_claim(engine,allow_analysis)
     if e is None:
         return False
     credential=None
@@ -121,12 +132,12 @@ def process_one_event(engine,settings):
     with Session(engine) as db:
         scope=_scope(db,e)
         checkpoint=_checkpoint(db,e)
-        blocked=_active(db,e)
+        blocked=_active(db,e,allow_analysis=allow_analysis)
         if scope:
             credential=scope[0].encrypted_token
             page_id=scope[0].provider_account_id
     if scope is None or blocked:
-        _commit(engine,e,None,credential,checkpoint)
+        _commit(engine,e,None,credential,checkpoint,allow_analysis=allow_analysis)
         return True
     record=None
     error=None
@@ -143,5 +154,5 @@ def process_one_event(engine,settings):
         error=exc
     except (ValueError,httpx.RequestError):
         error=MetaAPIError("Hydration unavailable",400)
-    _commit(engine,e,record,credential,checkpoint,error)
+    _commit(engine,e,record,credential,checkpoint,error,allow_analysis=allow_analysis)
     return True
