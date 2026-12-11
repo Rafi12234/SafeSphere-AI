@@ -61,7 +61,7 @@ def seed(engine,scope,previous,target):
                     k.snapshot->>'text',k.kind,k.attachment,'available',false,
                     CASE WHEN i%100=0 THEN NULL ELSE timestamptz '2026-01-01 00:00:00+00'+i*interval '1 second' END,
                     now(),now(),now(),1,k.hash
-                  FROM generate_series(:lo,:hi) i
+                  FROM generate_series(CAST(:lo AS integer),CAST(:hi AS integer)) i
                   JOIN kinds k ON k.kind=CASE WHEN i%100<80 THEN 'text' WHEN i%100<88 THEN 'image'
                       WHEN i%100<94 THEN 'gif' WHEN i%100<97 THEN 'video' ELSE 'mixed' END
                   RETURNING id,workspace_id,connection_id,post_id,content_hash,content_type
