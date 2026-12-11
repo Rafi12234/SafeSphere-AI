@@ -21,6 +21,7 @@ from .authors import author_view
 from .comment_versions import sync_state
 from .batch_boundary import ACTIVE_JOB_STATUSES
 from .run_state import owns_post
+from .progress import selected_progress
 from .reconciliation import has_history, schedule_json, scheduler_ready
 from .stored_media import page_media,view_attachment
 from .db import get_db
@@ -249,6 +250,7 @@ def selected_post_ingestion_status(
                PostSyncState.post_id.in_(post_ids))
     ).all()
     by_post = {state.post_id: (state, job) for state, job in rows}
+    progress = selected_progress(db,workspace_id,connection.id,post_ids)
     schedules = {s.post_id: s for s in db.scalars(select(PostSyncSchedule).where(
         PostSyncSchedule.workspace_id == workspace_id, PostSyncSchedule.connection_id == connection.id,
         PostSyncSchedule.post_id.in_(post_ids))).all()}
@@ -257,6 +259,7 @@ def selected_post_ingestion_status(
         state, job = by_post.get(post_id, (None, None))
         result.append({
             "post_id": str(post_id),
+            "progress": progress[post_id],
             "status": state.status if state else "not_imported",
             "last_checkpoint_at": _iso(state.last_checkpoint_at) if state else None,
             "last_success_at": _iso(state.last_success_at) if state else None,

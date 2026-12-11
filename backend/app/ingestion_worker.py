@@ -254,8 +254,8 @@ def check_worker_ready(engine, settings: Settings) -> None:
             # A revision marker alone is insufficient: verify mapped columns
             # on the real relations used by the worker, without reading rows.
             revisions = connection.execute(text("SELECT version_num FROM alembic_version")).scalars().all()
-            if len(revisions) != 1 or revisions[0] in ("0001_baseline", "0002_comment_ingestion", "0003_comment_attachments", "0004_comment_versions", "0005_comment_filter_index", "0006_security_lifecycle", "0007_author_metadata", "0008_meta_rate_buckets", "0009_reconciliation", "0010_batch_foundation", "0011_webhook_inbox", "0012_private_media", "0013_processing_queue"):
-                raise RuntimeError("Ingestion schema revision 0014 or compatible successor required")
+            if len(revisions) != 1 or revisions[0] in ("0001_baseline", "0002_comment_ingestion", "0003_comment_attachments", "0004_comment_versions", "0005_comment_filter_index", "0006_security_lifecycle", "0007_author_metadata", "0008_meta_rate_buckets", "0009_reconciliation", "0010_batch_foundation", "0011_webhook_inbox", "0012_private_media", "0013_processing_queue", "0014_analysis_runs"):
+                raise RuntimeError("Ingestion schema revision 0015 or compatible successor required")
             for model in (CommentIngestionJob, SocialConnection, SocialPost, SocialAuthor, SocialComment, PostSyncState, CommentVersion, OutboxEvent, PostSyncSchedule):
                 connection.execute(select(model).limit(0))
             connection.execute(text("SELECT bucket_key,scope,next_allowed_at,cooldown_until FROM meta_rate_buckets LIMIT 0"))
@@ -271,6 +271,8 @@ def check_worker_ready(engine, settings: Settings) -> None:
             connection.execute(text("SELECT job_id,status,budget_approved,monitor_enabled FROM analysis_runs LIMIT 0"))
             connection.execute(text("SELECT job_id,comment_id,content_version,owner_batch_id,outcome FROM analysis_run_current LIMIT 0"))
             connection.execute(text("SELECT batch_id,comment_id,content_version,stage,outcome FROM analysis_stage_receipts LIMIT 0"))
+            connection.execute(text("SELECT post_id,saved,available,versioned FROM post_comment_counters LIMIT 0"))
+            connection.execute(text("SELECT job_id,analyzed,reused,stale,history_closed,fresh_closed FROM analysis_run_counters LIMIT 0"))
     except Exception:
         # DB exception strings can include credentials or internal addresses.
         raise RuntimeError("Ingestion database is unreachable or schema is incompatible. Verify reviewed migrations.") from None
