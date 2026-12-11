@@ -17,19 +17,19 @@ def fake_engine(revisions):
     return engine, connection
 
 
-@pytest.mark.parametrize("revision", ["0011_webhook_inbox", "0012_future"])
+@pytest.mark.parametrize("revision", ["0012_private_media", "0013_future"])
 def test_preflight_checks_schema_without_claiming_jobs(monkeypatch, revision):
     monkeypatch.setattr(worker, "require_facebook_setup", lambda settings: None)
     engine, conn = fake_engine([revision])
     worker.check_worker_ready(engine, SimpleNamespace())
-    assert conn.execute.call_count == 16
+    assert conn.execute.call_count == 19
     assert str(conn.execute.call_args_list[0].args[0]) == "SELECT version_num FROM alembic_version"
     for call in conn.execute.call_args_list[1:]:
         assert str(call.args[0]).startswith("SELECT")
         assert "LIMIT" in str(call.args[0])
 
 
-@pytest.mark.parametrize("revisions", [[], ["0001_baseline"], ["0002_comment_ingestion"], ["0003_comment_attachments"], ["0004_comment_versions"], ["0005_comment_filter_index"], ["0006_security_lifecycle"], ["0007_author_metadata"], ["0008_meta_rate_buckets"], ["0009_reconciliation"], ["0010_batch_foundation"], ["a", "b"]])
+@pytest.mark.parametrize("revisions", [[], ["0001_baseline"], ["0002_comment_ingestion"], ["0003_comment_attachments"], ["0004_comment_versions"], ["0005_comment_filter_index"], ["0006_security_lifecycle"], ["0007_author_metadata"], ["0008_meta_rate_buckets"], ["0009_reconciliation"], ["0010_batch_foundation"], ["0011_webhook_inbox"], ["a", "b"]])
 def test_preflight_rejects_old_or_invalid_revision(monkeypatch, revisions):
     monkeypatch.setattr(worker, "require_facebook_setup", lambda settings: None)
     engine, _ = fake_engine(revisions)

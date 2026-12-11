@@ -1,0 +1,92 @@
+"""Private, content-addressed S3-compatible media storage. Never issue public ACLs.
+
+Deployment must verify the bucket is private, encrypted, and access/retention
+policies are appropriate. The adapter never creates a bucket or changes ACLs.
+"""
+import base64
+import hashlib
+import re
+from urllib.parse import urlsplit
+
+import boto3
+from botocore.config import Config
+from botocore.exceptions import BotoCoreError, ClientError
+
+
+class StorageError(Exception):
+    pass
+
+
+def storage_configured(settings):
+    if not (settings.media_storage_enabled and settings.media_s3_access_key and settings.media_s3_secret_key
+            and re.fullmatch(r"[a-z0-9][a-z0-9.-]{1,61}[a-z0-9]",settings.media_s3_bucket)):
+        return False
+    endpoint=settings.media_s3_endpoint
+    if not endpoint:
+        return True
+    try:
+        url=urlsplit(endpoint)
+        return bool(url.hostname and not url.username and not url.password and not url.query and not url.fragment
+            and url.path in ("","/") and (url.scheme=="https" or (url.scheme=="http"
+            and settings.media_s3_allow_local_http and url.hostname in ("localhost","127.0.0.1","::1"))))
+    except ValueError:
+        return False
+
+
+def object_key(workspace,connection,sha):
+    if not re.fullmatch(r"[0-9a-f]{64}",sha):
+        raise ValueError("Invalid content hash")
+    return f"workspaces/{workspace}/connections/{connection}/media/{sha}"
+
+
+class PrivateStorage:
+    def __init__(self,settings):
+        if not storage_configured(settings):
+            raise StorageError("Private media storage is not configured")
+        self.bucket=settings.media_s3_bucket
+        try:
+            self.client=boto3.client("s3",endpoint_url=settings.media_s3_endpoint or None,
+                region_name=settings.media_s3_region,aws_access_key_id=settings.media_s3_access_key,
+                aws_secret_access_key=settings.media_s3_secret_key,
+                config=Config(signature_version="s3v4",connect_timeout=5,read_timeout=20,
+                    retries={"total_max_attempts":2,"mode":"standard"},s3={"addressing_style":"path"}))
+        except (BotoCoreError,ValueError):
+            raise StorageError("Private storage configuration unavailable") from None
+
+    def _head(self,key):
+        try:
+            return self.client.head_object(Bucket=self.bucket,Key=key)
+        except ClientError as exc:
+            if exc.response.get("Error",{}).get("Code") in ("404","NoSuchKey","NotFound"):
+                return None
+            raise StorageError("Private storage metadata unavailable") from None
+        except BotoCoreError:
+            raise StorageError("Private storage metadata unavailable") from None
+
+    @staticmethod
+    def _matches(head,sha,size,mime):
+        return bool(head and head.get("ContentLength")==size and head.get("ContentType")==mime
+                    and head.get("Metadata",{}).get("sha256")==sha)
+
+    def put_verified(self,key,source,sha,size,mime):
+        # Use an immutable content-addressed key. Existing matching object may be
+        # reused after a crash; an unexpected object is never overwritten.
+        head=self._head(key)
+        if head is None:
+            try:
+                source.seek(0)
+                md5=hashlib.md5(usedforsecurity=False)
+                while chunk:=source.read(65536):
+                    md5.update(chunk)
+                source.seek(0)
+                self.client.put_object(Bucket=self.bucket,Key=key,Body=source,ContentLength=size,
+                    ContentType=mime,Metadata={"sha256":sha},ContentMD5=base64.b64encode(md5.digest()).decode(),
+                    IfNoneMatch="*")
+            except ClientError as exc:
+                if exc.response.get("Error",{}).get("Code") not in ("412","PreconditionFailed","ConditionalRequestConflict"):
+                    raise StorageError("Private media upload failed") from None
+            except BotoCoreError:
+                raise StorageError("Private media upload failed") from None
+            head=self._head(key)
+        if not self._matches(head,sha,size,mime):
+            raise StorageError("Stored object integrity metadata mismatch")

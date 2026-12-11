@@ -21,6 +21,13 @@ class Settings(BaseSettings):
     facebook_redirect_uri: str = "http://localhost:3000/api/facebook/callback"
     facebook_graph_version: str = "v27.0"
     facebook_token_encryption_key: str = ""
+    media_storage_enabled: bool = False
+    media_s3_endpoint: str = ""  # Empty uses AWS default; HTTPS only except explicit local MinIO.
+    media_s3_bucket: str = ""
+    media_s3_region: str = "us-east-1"
+    media_s3_access_key: str = ""
+    media_s3_secret_key: str = ""
+    media_s3_allow_local_http: bool = False
     meta_webhook_enabled: bool = False
     meta_webhook_verify_token: str = ""  # Separate random server-only verification token.
     comment_scheduler_enabled: bool = False  # Requires gateway and explicit per-post schedule.
