@@ -598,3 +598,58 @@ def test_ss042_signed_inbox_and_hydration(monkeypatch):
         assert db.execute(text("SELECT count(*) FROM webhook_events WHERE post_id=:p"),{"p":post_id}).scalar_one()==4
     outsider.close()
     client.close()
+
+
+def test_ss044_exact_version_capture_and_scoped_dedup(monkeypatch):
+    import hashlib
+    from contextlib import contextmanager
+    from io import BytesIO
+    from sqlalchemy import text
+    from app.media_worker import process_one_media
+    settings=get_settings().model_copy(update={"comment_ingestion_enabled":True,
+        "media_storage_enabled":True,"media_s3_bucket":"private-ci","media_s3_access_key":"ci-access",
+        "media_s3_secret_key":"ci-secret","media_s3_endpoint":"https://storage.invalid",
+        "facebook_token_encryption_key":Fernet.generate_key().decode()})
+    monkeypatch.setattr(ingestion,"get_settings",lambda:settings)
+    client,workspace=account()
+    conn_id,post_id=fixture_page(workspace,settings)
+    engine=get_engine()
+    with Session(engine) as db:
+        db.get(SocialConnection,conn_id).retention_days=7
+        db.commit()
+    def record(cid,kind):
+        return {"id":cid,"attachment":{"media_type":kind,"source_url":"https://scontent.fbcdn.net/"+cid}}
+    rows=[record("one","image"),record("two","image"),record("three","gif"),record("four","video"),{"id":"five","message":"text"}]
+    monkeypatch.setattr(ingestion_worker,"fetch_comment_batch",lambda *a,**k:{"comments":rows,"next_cursor":None})
+    assert client.post("/ingestion/jobs",json={"post_ids":[str(post_id)]},headers={"Origin":ORIGIN}).status_code==202
+    assert ingestion_worker.process_one_page(engine,settings)
+    with Session(engine) as db:
+        assert db.execute(text("SELECT count(*) FROM comment_media WHERE post_id=:p AND capture_status='pending'"),{"p":post_id}).scalar_one()==4
+    assert not process_one_media(engine,settings.model_copy(update={"media_storage_enabled":False}))
+    payloads={"image":(b"\xff\xd8\xffexample","image/jpeg"),"gif":(b"GIF89aexample","image/gif"),"video":(b"1234ftypmp42","video/mp4")}
+    @contextmanager
+    def download(url,kind):
+        payload,mime=payloads[kind]
+        yield BytesIO(payload),hashlib.sha256(payload).hexdigest(),len(payload),mime
+    class MemoryStore:
+        objects={}
+        def __init__(self,settings): pass
+        def put_verified(self,key,source,sha,size,mime):
+            value=source.read()
+            assert hashlib.sha256(value).hexdigest()==sha and len(value)==size
+            self.objects.setdefault(key,value)
+            assert self.objects[key]==value
+    for _ in range(4):
+        assert process_one_media(engine,settings,storage_factory=MemoryStore,downloader=download)
+    with Session(engine) as db:
+        assert db.execute(text("SELECT count(*) FROM comment_media WHERE post_id=:p AND capture_status='ready' AND content_version=1"),{"p":post_id}).scalar_one()==4
+        assert db.execute(text("SELECT count(*) FROM media_assets WHERE connection_id=:c AND status='ready'"),{"c":conn_id}).scalar_one()==3
+    assert len(MemoryStore.objects)==3
+    # Re-observation never creates a duplicate occurrence.
+    assert client.post("/ingestion/jobs",json={"post_ids":[str(post_id)]},headers={"Origin":ORIGIN}).status_code==202
+    assert ingestion_worker.process_one_page(engine,settings)
+    with Session(engine) as db:
+        assert db.execute(text("SELECT count(*) FROM comment_media WHERE post_id=:p"),{"p":post_id}).scalar_one()==4
+    assert client.delete("/facebook/connection",params={"connection_id":str(conn_id)},headers={"Origin":ORIGIN}).status_code==200
+    assert not process_one_media(engine,settings,storage_factory=MemoryStore,downloader=download)
+    client.close()

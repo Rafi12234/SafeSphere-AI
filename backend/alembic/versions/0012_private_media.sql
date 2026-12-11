@@ -25,6 +25,7 @@ ALTER TABLE comment_media
  ADD COLUMN capture_lease_until timestamptz,
  ADD COLUMN capture_lease_owner text,
  ADD COLUMN capture_error text,
+ ADD COLUMN source_fingerprint text CHECK(source_fingerprint IS NULL OR length(source_fingerprint)=64),
  ADD CONSTRAINT ck_media_version_scope CHECK((content_version IS NULL AND connection_id IS NULL AND post_id IS NULL AND asset_id IS NULL AND capture_status='legacy')
  OR (content_version>0 AND connection_id IS NOT NULL AND post_id IS NOT NULL AND NOT is_demo AND capture_status<>'legacy')),
  ADD CONSTRAINT fk_media_exact_version FOREIGN KEY(comment_id,content_version,workspace_id,connection_id,post_id)

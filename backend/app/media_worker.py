@@ -138,3 +138,45 @@ def process_one_media(engine,settings,*,storage_factory=PrivateStorage,downloade
     except (MediaRetry,StorageError):
         _fail(engine,e,"retry","Temporary media capture or storage failure")
     return True
+
+
+def run_worker(*,check_only=False):
+    import logging
+    import time
+    import signal
+    from .config import get_settings
+    from .db import get_engine
+    from .ingestion_worker import check_worker_ready
+    logging.basicConfig(level=logging.INFO)
+    log=logging.getLogger("safesphere.media")
+    settings=get_settings()
+    if not storage_configured(settings) or not settings.comment_ingestion_enabled:
+        raise SystemExit("Media capture requires explicit storage configuration and ingestion enablement")
+    engine=get_engine()
+    try:
+        check_worker_ready(engine,settings)
+    except Exception:
+        raise SystemExit("Media worker schema/configuration preflight failed") from None
+    if check_only:
+        return
+    stopped=False
+    def stop(*args):
+        nonlocal stopped
+        stopped=True
+    signal.signal(signal.SIGINT,stop)
+    signal.signal(signal.SIGTERM,stop)
+    while not stopped:
+        try:
+            worked=process_one_media(engine,settings)
+        except Exception:
+            log.error("Media capture iteration failed; retrying")
+            worked=False
+        if not worked:
+            time.sleep(1)
+
+
+if __name__=="__main__":
+    import argparse
+    parser=argparse.ArgumentParser(description="SafeSphere private media capture worker")
+    parser.add_argument("--check",action="store_true")
+    run_worker(check_only=parser.parse_args().check)

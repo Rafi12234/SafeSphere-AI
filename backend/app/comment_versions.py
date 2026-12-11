@@ -149,6 +149,7 @@ def persist_page(db, job, comments, now):
 
     versions = []
     events = []
+    source_hashes = {}
 
     def add_version(row, observed_at, *, emit):
         versions.append(dict(comment_id=row.id, version=row.current_version,
@@ -211,6 +212,8 @@ def persist_page(db, job, comments, now):
                                    **scope, event_type="comment.version_available"))
 
         counts.members.append((row.id, row.current_version, snapshot(row)))
+        source = row.attachment_metadata.get("source_url") if isinstance(row.attachment_metadata,dict) else None
+        source_hashes[row.id] = hashlib.sha256(source.encode()).hexdigest() if isinstance(source,str) and source else None
 
     db.flush()
     # Resolve both children in this page and children whose parent arrives later.
@@ -232,11 +235,18 @@ def persist_page(db, job, comments, now):
         db.execute(insert(OutboxEvent).values(events))
     # Current version occurrence is created transactionally even if capture is disabled.
     # No copied signed URL: capture may only use current exact-version metadata.
-    media_rows = [{**scope,"id":cid,"v":version,"kind":snap["attachment"]["media_type"]}
+    media_rows = [{**scope,"id":cid,"v":version,"kind":snap["attachment"]["media_type"],"source_hash":source_hashes[cid]}
                   for cid,version,snap in counts.members if isinstance(snap.get("attachment"),dict)
                   and snap["attachment"].get("media_type") in ("image","gif","video")]
     if media_rows:
-        db.execute(text("""INSERT INTO comment_media(workspace_id,connection_id,post_id,comment_id,content_version,media_type,capture_status)
-            VALUES (:workspace_id,:connection_id,:post_id,:id,:v,:kind,'pending')
-            ON CONFLICT(comment_id,content_version) WHERE content_version IS NOT NULL DO NOTHING"""),media_rows)
+        db.execute(text("""INSERT INTO comment_media(workspace_id,connection_id,post_id,comment_id,content_version,media_type,capture_status,source_fingerprint)
+            VALUES (:workspace_id,:connection_id,:post_id,:id,:v,:kind,'pending',:source_hash)
+            ON CONFLICT(comment_id,content_version) WHERE content_version IS NOT NULL DO UPDATE SET
+                source_fingerprint=excluded.source_fingerprint,
+                capture_status=CASE WHEN comment_media.capture_status='unavailable' THEN 'pending' ELSE comment_media.capture_status END,
+                capture_attempts=CASE WHEN comment_media.capture_status='unavailable' THEN 0 ELSE comment_media.capture_attempts END,
+                capture_due_at=CASE WHEN comment_media.capture_status='unavailable' THEN now() ELSE comment_media.capture_due_at END,
+                capture_error=CASE WHEN comment_media.capture_status='unavailable' THEN NULL ELSE comment_media.capture_error END
+            WHERE comment_media.capture_status IN ('pending','unavailable') AND excluded.source_fingerprint IS NOT NULL
+              AND comment_media.source_fingerprint IS DISTINCT FROM excluded.source_fingerprint"""),media_rows)
     return counts
