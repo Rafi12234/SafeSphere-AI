@@ -51,6 +51,9 @@ def control_run(engine,job_id,action):
         if job is None or run is None or run["profile"]!="synthetic" or run["status"] not in ("active","paused"):
             return False
         if action=="stop":
+            db.execute(text("UPDATE post_webhook_subscriptions SET enabled=false WHERE post_id=:p AND workspace_id=:w"),{"p":job.post_id,"w":job.workspace_id})
+            db.execute(text("""UPDATE webhook_events SET status='cancelled',lease_owner=NULL,lease_until=NULL
+                WHERE post_id=:p AND workspace_id=:w AND status IN ('pending','retry','running')"""),{"p":job.post_id,"w":job.workspace_id})
             db.execute(text("UPDATE analysis_runs SET status='stopped',monitor_enabled=false,budget_approved=false,updated_at=:now WHERE job_id=:j"),{"j":job_id,"now":now})
             db.execute(text("""UPDATE processing_tasks SET status='cancelled',lease_owner=NULL,lease_until=NULL,finished_at=:now,
                 last_error='Run stopped' WHERE batch_id IN (SELECT id FROM analysis_batches WHERE job_id=:j)

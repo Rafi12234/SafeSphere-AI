@@ -116,7 +116,7 @@ def reconcile_run(engine,job_id):
         if job is None or not run or not run_gate(db,job_id):
             return 0
         batches=db.execute(text("""SELECT id,lane FROM analysis_batches WHERE job_id=:j AND status='open'
-            ORDER BY lane DESC FOR UPDATE"""),{"j":job_id}).mappings().all()
+            ORDER BY CASE WHEN lane='fresh' THEN 0 ELSE 1 END FOR UPDATE"""),{"j":job_id}).mappings().all()
         closed=0
         for batch in batches:
             ident=batch["id"]

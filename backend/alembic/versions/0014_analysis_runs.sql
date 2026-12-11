@@ -18,7 +18,8 @@ CREATE TABLE analysis_runs (
 CREATE UNIQUE INDEX uq_analysis_run_owner ON analysis_runs(workspace_id,post_id) WHERE status IN ('active','paused');
 ALTER TABLE analysis_batches ADD COLUMN lane text NOT NULL DEFAULT 'history' CHECK(lane IN ('history','fresh')),
  DROP CONSTRAINT analysis_batches_job_id_page_number_key,
- ADD CONSTRAINT uq_analysis_batch_lane_page UNIQUE(job_id,lane,page_number);
+ ADD CONSTRAINT uq_analysis_batch_lane_page UNIQUE(job_id,lane,page_number),
+ ADD CONSTRAINT uq_analysis_batch_run UNIQUE(id,job_id);
 DROP INDEX uq_analysis_batch_open;
 CREATE UNIQUE INDEX uq_analysis_batch_open ON analysis_batches(job_id,lane) WHERE status='open';
 ALTER TABLE analysis_batch_members DROP CONSTRAINT analysis_batch_members_outcome_check,
@@ -36,6 +37,7 @@ CREATE TABLE analysis_run_current (
  PRIMARY KEY(job_id,comment_id),
  FOREIGN KEY(job_id,workspace_id,connection_id,post_id) REFERENCES analysis_runs(job_id,workspace_id,connection_id,post_id) ON DELETE CASCADE,
  FOREIGN KEY(owner_batch_id,workspace_id,connection_id,post_id) REFERENCES analysis_batches(id,workspace_id,connection_id,post_id) ON DELETE CASCADE,
+ FOREIGN KEY(owner_batch_id,job_id) REFERENCES analysis_batches(id,job_id) ON DELETE CASCADE,
  FOREIGN KEY(owner_batch_id,comment_id,content_version) REFERENCES analysis_batch_members(batch_id,comment_id,content_version) ON DELETE CASCADE,
  FOREIGN KEY(comment_id,content_version,workspace_id,connection_id,post_id) REFERENCES comment_versions(comment_id,version,workspace_id,connection_id,post_id) ON DELETE CASCADE
 );
