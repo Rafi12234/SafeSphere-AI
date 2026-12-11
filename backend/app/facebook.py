@@ -103,6 +103,7 @@ def cancel_connection_jobs(db, workspace_id, connection_id, now):
         job.last_error = "Page authorization revoked"
         job.finished_at = job.updated_at = now
         sync_state(db, job, now)
+    db.execute(text("UPDATE processing_tasks SET status='cancelled',lease_owner=NULL,lease_until=NULL,finished_at=:now,last_error='Page authorization revoked' WHERE workspace_id=:w AND connection_id=:c AND status IN ('pending','retry','running')"), {"now":now,"w":workspace_id,"c":connection_id})
     # Stop pending media captures. Reserved objects remain tracked for privacy review.
     db.execute(text("UPDATE comment_media SET capture_status='cancelled',capture_lease_owner=NULL,capture_lease_until=NULL,capture_error='Page authorization revoked' WHERE workspace_id=:w AND connection_id=:c AND capture_status IN ('pending','running','retry')"), {"w":workspace_id,"c":connection_id})
 
