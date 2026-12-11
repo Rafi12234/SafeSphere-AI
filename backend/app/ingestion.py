@@ -290,23 +290,42 @@ def _decode_cursor(cursor, post_id, content_type):
         raise HTTPException(422, "Invalid comment cursor; refresh the stored list") from None
 
 
-def _timeline_page(db, criteria, limit, position):
-    # Use the timeline index. A second bounded query crosses into NULL dates;
-    # no unbounded OFFSET and no OR predicate over the entire historical tail.
+def _timeline_criteria(workspace_id, connection_id, post_id, content_type):
+    criteria = [
+        SocialComment.workspace_id == workspace_id,
+        SocialComment.connection_id == connection_id,
+        SocialComment.post_id == post_id,
+        # PostgreSQL partial timeline indexes use WHERE is_demo=false.
+        # IS FALSE is semantically equivalent for this NOT NULL column but
+        # does not imply that predicate to PostgreSQL's partial-index planner.
+        ~SocialComment.is_demo,
+    ]
+    if content_type != "all":
+        criteria.append(SocialComment.content_type == content_type)
+    return criteria
+
+
+def _timeline_statement(criteria, position=None):
     ordered = select(SocialComment).where(*criteria).order_by(
         SocialComment.published_at.desc().nullslast(), SocialComment.id.desc()
     )
     if position is None:
-        return db.scalars(ordered.limit(limit)).all()
+        return ordered
     stamp, ident = position
     if stamp is None:
-        return db.scalars(ordered.where(SocialComment.published_at.is_(None), SocialComment.id < ident).limit(limit)).all()
-    rows = db.scalars(ordered.where(
+        return ordered.where(SocialComment.published_at.is_(None), SocialComment.id < ident)
+    return ordered.where(
         SocialComment.published_at.is_not(None),
         tuple_(SocialComment.published_at, SocialComment.id) < tuple_(stamp, ident),
-    ).limit(limit)).all()
-    if len(rows) < limit:
-        rows += db.scalars(ordered.where(SocialComment.published_at.is_(None)).limit(limit - len(rows))).all()
+    )
+
+
+def _timeline_page(db, criteria, limit, position):
+    # A second bounded query crosses into NULL dates; no OFFSET or unbounded OR.
+    rows = db.scalars(_timeline_statement(criteria, position).limit(limit)).all()
+    if position is not None and position[0] is not None and len(rows) < limit:
+        null_tail = _timeline_statement([*criteria, SocialComment.published_at.is_(None)])
+        rows += db.scalars(null_tail.limit(limit - len(rows))).all()
     return rows
 
 
@@ -323,14 +342,7 @@ def list_stored_comments(
     if not settings.comment_ingestion_enabled:
         return {"comments": [], "has_more": False, "next_cursor": None, "next_after_id": None, "enabled": False}
     connection, _ = _authorized_posts(db, workspace_id, [post_id])
-    criteria = [
-        SocialComment.workspace_id == workspace_id,
-        SocialComment.connection_id == connection.id,
-        SocialComment.post_id == post_id,
-        SocialComment.is_demo.is_(False),
-    ]
-    if content_type != "all":
-        criteria.append(SocialComment.content_type == content_type)
+    criteria = _timeline_criteria(workspace_id, connection.id, post_id, content_type)
     if cursor and after_id:
         raise HTTPException(422, "Supply only one comment cursor")
     position = _decode_cursor(cursor, post_id, content_type) if cursor else None
