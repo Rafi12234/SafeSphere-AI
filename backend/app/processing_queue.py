@@ -83,8 +83,10 @@ def claim_task(engine,pool,*,lease_seconds=LEASE_SECONDS,workspace_id=None):
               AND c.status='connected' AND c.encrypted_token IS NOT NULL AND c.capabilities->>'selected'='true'
               AND 'pages_read_user_content'=ANY(c.granted_scopes)
               AND ((t.status IN ('pending','retry') AND t.available_at<=now()) OR (t.status='running' AND t.lease_until<now()))
-              AND (t.batch_id IS NULL OR EXISTS(SELECT 1 FROM analysis_batches b JOIN comment_ingestion_jobs j ON j.id=b.job_id
-                    WHERE b.id=t.batch_id AND b.status='open' AND j.execution_kind='analysis' AND j.status='awaiting_analysis'))
+              AND (t.batch_id IS NULL OR EXISTS(SELECT 1 FROM analysis_batches b JOIN comment_ingestion_jobs j ON j.id=b.job_id JOIN analysis_runs r ON r.job_id=j.id
+                    WHERE b.id=t.batch_id AND b.status='open' AND j.execution_kind='analysis'
+                      AND r.status='active' AND r.budget_approved
+                      AND (b.lane='fresh' OR j.status='awaiting_analysis')))
               AND (t.pool<>'fusion' OR NOT EXISTS(SELECT 1 FROM analysis_batch_stages s
                     WHERE s.batch_id=t.batch_id AND s.comment_id=t.comment_id AND s.content_version=t.content_version
                       AND s.stage<>'fusion' AND s.status NOT IN ('succeeded','reused','partial','failed','unavailable')))
@@ -114,11 +116,12 @@ def _lock_task(db,task_id,owner):
         return None
     job=None
     if hint["batch_id"] is not None:
-        job_id=db.execute(text("SELECT job_id FROM analysis_batches WHERE id=:b AND status='open'"),{"b":hint["batch_id"]}).scalar_one_or_none()
-        if job_id is None:
+        batch=db.execute(text("SELECT job_id,lane FROM analysis_batches WHERE id=:b AND status='open'"),{"b":hint["batch_id"]}).mappings().one_or_none()
+        if batch is None:
             return None
-        job=db.scalar(select(CommentIngestionJob).where(CommentIngestionJob.id==job_id).with_for_update())
-        if job is None or job.status!="awaiting_analysis" or job.execution_kind!="analysis":
+        job=db.scalar(select(CommentIngestionJob).where(CommentIngestionJob.id==batch["job_id"]).with_for_update())
+        run=db.execute(text("SELECT status FROM analysis_runs WHERE job_id=:j"),{"j":batch["job_id"]}).scalar_one_or_none()
+        if job is None or job.execution_kind!="analysis" or run not in ("active","paused") or (batch["lane"]=="history" and job.status!="awaiting_analysis"):
             return None
     conn=db.scalar(select(SocialConnection).where(SocialConnection.id==hint["connection_id"]).with_for_update())
     if not _authorized(conn,hint["workspace_id"]):

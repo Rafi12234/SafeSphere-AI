@@ -35,6 +35,7 @@ from .reconciliation import enqueue_due
 from .webhook_worker import process_one_event
 from .media_storage import storage_configured
 from .models import PostSyncSchedule, Workspace
+from .run_state import run_gate,run_record
 from .posts_service import decrypt_page_token
 
 log = logging.getLogger("safesphere.ingestion")
@@ -42,6 +43,10 @@ LEASE_SECONDS = 120
 MAX_RETRIES = 8
 MAX_PAGES_PER_JOB = 20000   # safety guard; ~2 million items if every page returns 100
 WORKER_SLEEP_SECONDS = 1.0
+
+
+class AnalysisDeferred(Exception):
+    pass
 
 
 class ConnectionUnavailable(Exception):
@@ -55,6 +60,7 @@ def _claim_job(engine, *, allow_analysis=False) -> tuple[UUID, str] | None:
             select(CommentIngestionJob)
             .where(
                 CommentIngestionJob.execution_kind.in_(("preparation", "analysis") if allow_analysis else ("preparation",)),
+                or_(CommentIngestionJob.execution_kind=="preparation", text("EXISTS(SELECT 1 FROM analysis_runs r WHERE r.job_id=comment_ingestion_jobs.id AND r.status='active' AND r.budget_approved)")),
                 or_(
                     and_(
                         CommentIngestionJob.status.in_(("pending", "retry")),
@@ -100,6 +106,8 @@ def _source_for_job(engine, job_id: UUID) -> tuple[str, str, str | None, str]:
         ):
             raise ConnectionUnavailable("Facebook Page disconnected or post is unavailable")
         if job.execution_kind == "analysis":
+            if not run_gate(db,job.id):
+                raise AnalysisDeferred()
             workspace = db.get(Workspace, job.workspace_id)
             if (workspace is None or workspace.status != "active" or not (connection.capabilities or {}).get("selected")
                     or "pages_read_user_content" not in (connection.granted_scopes or [])):
@@ -212,6 +220,8 @@ def process_one_page(engine, settings: Settings, *, allow_analysis=False) -> boo
         token = decrypt_page_token(ciphertext, settings)
         with httpx.Client(timeout=15.0, follow_redirects=False) as client:
             result = fetch_comment_batch(client, settings, post_id, token, cursor, page_id=page_id, strict_paging=True)
+    except AnalysisDeferred:
+        _handle_failure(engine,job_id,owner,"Analysis paused or budget blocked",retryable=True,local_budget=True,retry_after=5)
     except (ConnectionUnavailable, ValueError):
         _handle_failure(engine, job_id, owner, "Facebook Page unavailable; reconnect or reselect it", retryable=False)
     except MetaAPIError as exc:
@@ -241,8 +251,8 @@ def check_worker_ready(engine, settings: Settings) -> None:
             # A revision marker alone is insufficient: verify mapped columns
             # on the real relations used by the worker, without reading rows.
             revisions = connection.execute(text("SELECT version_num FROM alembic_version")).scalars().all()
-            if len(revisions) != 1 or revisions[0] in ("0001_baseline", "0002_comment_ingestion", "0003_comment_attachments", "0004_comment_versions", "0005_comment_filter_index", "0006_security_lifecycle", "0007_author_metadata", "0008_meta_rate_buckets", "0009_reconciliation", "0010_batch_foundation", "0011_webhook_inbox", "0012_private_media"):
-                raise RuntimeError("Ingestion schema revision 0013 or compatible successor required")
+            if len(revisions) != 1 or revisions[0] in ("0001_baseline", "0002_comment_ingestion", "0003_comment_attachments", "0004_comment_versions", "0005_comment_filter_index", "0006_security_lifecycle", "0007_author_metadata", "0008_meta_rate_buckets", "0009_reconciliation", "0010_batch_foundation", "0011_webhook_inbox", "0012_private_media", "0013_processing_queue"):
+                raise RuntimeError("Ingestion schema revision 0014 or compatible successor required")
             for model in (CommentIngestionJob, SocialConnection, SocialPost, SocialAuthor, SocialComment, PostSyncState, CommentVersion, OutboxEvent, PostSyncSchedule):
                 connection.execute(select(model).limit(0))
             connection.execute(text("SELECT bucket_key,scope,next_allowed_at,cooldown_until FROM meta_rate_buckets LIMIT 0"))
@@ -255,6 +265,9 @@ def check_worker_ready(engine, settings: Settings) -> None:
             connection.execute(text("SELECT id,workspace_id,connection_id,sha256_hex,storage_key,status FROM media_assets LIMIT 0"))
             connection.execute(text("SELECT id,asset_id,kind,processor_version FROM media_derivatives LIMIT 0"))
             connection.execute(text("SELECT id,workspace_id,pool,task_key,status,lease_owner FROM processing_tasks LIMIT 0"))
+            connection.execute(text("SELECT job_id,status,budget_approved,monitor_enabled FROM analysis_runs LIMIT 0"))
+            connection.execute(text("SELECT job_id,comment_id,content_version,owner_batch_id,outcome FROM analysis_run_current LIMIT 0"))
+            connection.execute(text("SELECT batch_id,comment_id,content_version,stage,outcome FROM analysis_stage_receipts LIMIT 0"))
     except Exception:
         # DB exception strings can include credentials or internal addresses.
         raise RuntimeError("Ingestion database is unreachable or schema is incompatible. Verify reviewed migrations.") from None

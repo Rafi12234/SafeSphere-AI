@@ -4,6 +4,7 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 from .comment_versions import sync_state
 from .batch_boundary import ACTIVE_JOB_STATUSES
+from .run_state import owns_post
 from .models import CommentIngestionJob, PostSyncSchedule, PostSyncState, SocialConnection, SocialPost, Workspace
 
 ACTIVE = ACTIVE_JOB_STATUSES
@@ -63,7 +64,7 @@ def enqueue_due(engine, settings, *, now=None):
                 CommentIngestionJob.connection_id == conn.id, CommentIngestionJob.status.in_(ACTIVE)).limit(1))
             schedule.next_due_at = now + timedelta(minutes=schedule.interval_minutes)
             schedule.updated_at = now
-            if active is None:
+            if active is None and not owns_post(db,workspace_id,post_id):
                 job = CommentIngestionJob(workspace_id=workspace_id,connection_id=conn.id,
                     post_id=post_id,status="pending",execution_kind="preparation",sync_mode="window",page_budget=schedule.page_budget)
                 db.add(job)
