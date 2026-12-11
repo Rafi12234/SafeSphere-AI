@@ -21,6 +21,7 @@ class Settings(BaseSettings):
     facebook_redirect_uri: str = "http://localhost:3000/api/facebook/callback"
     facebook_graph_version: str = "v27.0"
     facebook_token_encryption_key: str = ""
+    outbox_dispatch_enabled: bool = False  # Metadata-only dispatcher, never AI activation.
     media_storage_enabled: bool = False
     media_s3_endpoint: str = ""  # Empty uses AWS default; HTTPS only except explicit local MinIO.
     media_s3_bucket: str = ""

@@ -13,6 +13,7 @@ from uuid import uuid4
 from sqlalchemy import select, text
 from sqlalchemy.orm import Session
 from .comment_versions import sync_state
+from .processing_queue import enqueue_stages
 from .models import CommentIngestionJob, SocialConnection, Workspace
 
 ACTIVE_JOB_STATUSES = ("pending","running","retry","awaiting_analysis")
@@ -62,6 +63,7 @@ def open_batch(db, job, members, now):
     if stage_rows:
         db.execute(text("""INSERT INTO analysis_batch_stages(batch_id,comment_id,content_version,stage,status)
             VALUES (:b,:id,:v,:stage,:status)"""),stage_rows)
+    enqueue_stages(db,batch_id)
     job.status="awaiting_analysis"
 
 
