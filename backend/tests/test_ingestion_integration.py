@@ -975,3 +975,93 @@ def test_ss048_saved_counts_version_updates_and_tenant_scope(monkeypatch):
         db.commit()
     assert progress()["available_unique"]==1
     client.close();other.close()
+
+
+def test_ss011_expired_lease_rollback_and_token_rotation(monkeypatch):
+    from concurrent.futures import ThreadPoolExecutor
+    from threading import Barrier
+    from sqlalchemy import text
+    settings=get_settings().model_copy(update={"comment_ingestion_enabled":True,
+        "facebook_token_encryption_key":Fernet.generate_key().decode()})
+    monkeypatch.setattr(ingestion,"get_settings",lambda:settings)
+    client,w=account()
+    c,p=fixture_page(w,settings)
+    engine=get_engine()
+    response=client.post("/ingestion/jobs",json={"post_ids":[str(p)]},headers={"Origin":ORIGIN})
+    jid=UUID(response.json()["jobs"][0]["id"])
+    with Session(engine) as db:
+        db.execute(text("UPDATE comment_ingestion_jobs SET available_at=now()-interval '1 day' WHERE id=:j"),{"j":jid})
+        credential=db.get(SocialConnection,c).encrypted_token
+        db.commit()
+    barrier=Barrier(2)
+    def claim():
+        barrier.wait(timeout=10)
+        return ingestion_worker._claim_job(engine)
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        claims=list(pool.map(lambda _:claim(),range(2)))
+    matches=[x for x in claims if x and x[0]==jid]
+    assert len(matches)==1
+    _,first=matches[0]
+    page={"comments":[{"id":"fault-1","message":"first","attachment":{"media_type":"image"}}],"next_cursor":"next"}
+    original=ingestion_worker.persist_page
+    def crash(db,job,comments,now):
+        original(db,job,comments,now)
+        raise RuntimeError("injected failure after persistence before checkpoint")
+    monkeypatch.setattr(ingestion_worker,"persist_page",crash)
+    with pytest.raises(RuntimeError,match="injected failure"):
+        ingestion_worker._commit_page(engine,jid,first,page,credential)
+    monkeypatch.setattr(ingestion_worker,"persist_page",original)
+    with Session(engine) as db:
+        assert db.get(CommentIngestionJob,jid).pages_fetched==0
+        for table in ("social_comments","comment_versions","outbox_events","comment_media","post_statistics"):
+            assert db.execute(text(f"SELECT count(*) FROM {table} WHERE post_id=:p"),{"p":p}).scalar_one()==0
+        db.execute(text("UPDATE comment_ingestion_jobs SET lease_until=now()-interval '1 second' WHERE id=:j"),{"j":jid})
+        db.commit()
+    # Expiry alone fences a worker, even before anyone reclaims its lease.
+    ingestion_worker._commit_page(engine,jid,first,page,credential)
+    with Session(engine) as db:
+        assert db.get(CommentIngestionJob,jid).pages_fetched==0
+    second=ingestion_worker._claim_job(engine)
+    assert second[0]==jid and second[1]!=first
+    ingestion_worker._commit_page(engine,jid,first,page,credential)
+    ingestion_worker._commit_page(engine,jid,second[1],page,credential)
+    with Session(engine) as db:
+        assert db.get(CommentIngestionJob,jid).pages_fetched==1
+        assert db.execute(text("SELECT sum(total) FROM post_statistics WHERE post_id=:p"),{"p":p}).scalar_one()==1
+        db.execute(text("UPDATE comment_ingestion_jobs SET available_at=now()-interval '1 second' WHERE id=:j"),{"j":jid})
+        db.commit()
+    third=ingestion_worker._claim_job(engine)
+    assert third[0]==jid
+    with Session(engine) as db:
+        db.get(SocialConnection,c).encrypted_token=encrypt_page_token("rotated-ci-only",settings)
+        db.commit()
+    ingestion_worker._commit_page(engine,jid,third[1],{"comments":[{"id":"fault-2","message":"stale response"}],"next_cursor":None},credential)
+    with Session(engine) as db:
+        assert db.get(CommentIngestionJob,jid).status=="cancelled"
+        assert db.execute(text("SELECT count(*) FROM social_comments WHERE post_id=:p"),{"p":p}).scalar_one()==1
+    client.close()
+
+
+def test_ss011_pause_during_fetch_preserves_cursor(monkeypatch):
+    from sqlalchemy import text
+    from app.run_state import register_synthetic_run,control_run
+    settings=get_settings().model_copy(update={"comment_ingestion_enabled":True,
+        "facebook_token_encryption_key":Fernet.generate_key().decode()})
+    client,w=account();c,p=fixture_page(w,settings);engine=get_engine()
+    with Session(engine) as db:
+        job=CommentIngestionJob(workspace_id=w,connection_id=c,post_id=p,execution_kind="analysis",sync_mode="history",status="pending")
+        db.add(job);db.flush()
+        register_synthetic_run(db,job,configuration_key="e"*64,budget_approved=True)
+        jid=job.id;db.commit()
+    def fetch(*args,**kwargs):
+        assert control_run(engine,jid,"pause")
+        return {"comments":[{"id":"one","message":"not committed while paused"}],"next_cursor":"second"}
+    monkeypatch.setattr(ingestion_worker,"fetch_comment_batch",fetch)
+    assert ingestion_worker.process_one_page(engine,settings,allow_analysis=True)
+    with Session(engine) as db:
+        job=db.get(CommentIngestionJob,jid)
+        assert job.status=="retry" and job.pages_fetched==0 and job.next_cursor is None and job.retry_count==0
+        assert db.execute(text("SELECT count(*) FROM analysis_batches WHERE job_id=:j"),{"j":jid}).scalar_one()==0
+    assert not ingestion_worker.process_one_page(engine,settings,allow_analysis=True)
+    assert control_run(engine,jid,"stop")
+    client.close()

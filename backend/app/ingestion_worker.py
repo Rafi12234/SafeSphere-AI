@@ -89,12 +89,12 @@ def _claim_job(engine, *, allow_analysis=False) -> tuple[UUID, str] | None:
         return job.id, lease_owner
 
 
-def _source_for_job(engine, job_id: UUID) -> tuple[str, str, str | None, str]:
+def _source_for_job(engine, job_id: UUID, owner: str) -> tuple[str, str, str | None, str]:
     """Resolve an authorized, connected Page's post and encrypted token."""
     with Session(engine) as db:
         job = db.get(CommentIngestionJob, job_id)
-        if job is None:
-            raise ConnectionUnavailable("Ingestion job no longer exists")
+        if job is None or job.status!="running" or job.lease_owner!=owner or not job.lease_until or job.lease_until<=datetime.now(timezone.utc):
+            raise ConnectionUnavailable("Ingestion lease unavailable")
         connection = db.get(SocialConnection, job.connection_id)
         post = db.get(SocialPost, job.post_id)
         if (
@@ -105,13 +105,13 @@ def _source_for_job(engine, job_id: UUID) -> tuple[str, str, str | None, str]:
             or post.connection_id != job.connection_id or post.is_demo
         ):
             raise ConnectionUnavailable("Facebook Page disconnected or post is unavailable")
-        if job.execution_kind == "analysis":
-            if not run_gate(db,job.id):
-                raise AnalysisDeferred()
-            workspace = db.get(Workspace, job.workspace_id)
-            if (workspace is None or workspace.status != "active" or not (connection.capabilities or {}).get("selected")
-                    or "pages_read_user_content" not in (connection.granted_scopes or [])):
-                raise ConnectionUnavailable("Analysis Page authorization unavailable")
+        workspace = db.get(Workspace, job.workspace_id)
+        if (workspace is None or workspace.status!="active" or connection.provider!="facebook"
+                or not (connection.capabilities or {}).get("selected")
+                or "pages_read_user_content" not in (connection.granted_scopes or [])):
+            raise ConnectionUnavailable("Page authorization unavailable")
+        if job.execution_kind=="analysis" and not run_gate(db,job.id):
+            raise AnalysisDeferred()
         return post.provider_post_id, connection.encrypted_token, job.next_cursor, connection.provider_account_id
 
 
@@ -122,7 +122,7 @@ def _handle_failure(engine, job_id: UUID, owner: str, reason: str, *, retryable:
         job = db.scalar(select(CommentIngestionJob).where(
             CommentIngestionJob.id == job_id,
         ).with_for_update())
-        if job is None or job.status != "running" or job.lease_owner != owner:
+        if job is None or job.status != "running" or job.lease_owner != owner or not job.lease_until or job.lease_until<=datetime.now(timezone.utc):
             return  # Another worker reclaimed the expired lease.
         if not local_budget:
             job.retry_count += 1
@@ -149,7 +149,7 @@ def _recover_cursor(engine, job_id, owner):
     """Restart once; preserve committed observations and original page budget."""
     with Session(engine) as db:
         job = db.scalar(select(CommentIngestionJob).where(CommentIngestionJob.id == job_id).with_for_update())
-        if job is None or job.status != "running" or job.lease_owner != owner or job.cursor_restarts >= 1 or not job.next_cursor:
+        if job is None or job.status != "running" or job.lease_owner != owner or not job.lease_until or job.lease_until<=datetime.now(timezone.utc) or job.cursor_restarts >= 1 or not job.next_cursor:
             return False
         now = datetime.now(timezone.utc)
         job.cursor_restarts += 1
@@ -171,20 +171,27 @@ def _commit_page(engine, job_id: UUID, owner: str, page: dict, credential: str) 
             select(CommentIngestionJob)
             .where(CommentIngestionJob.id == job_id).with_for_update()
         )
-        if job is None or job.status != "running" or job.lease_owner != owner:
+        if job is None or job.status != "running" or job.lease_owner != owner or not job.lease_until or job.lease_until<=datetime.now(timezone.utc):
             return  # Lease lost: never persist an old worker's results.
 
         connection = db.scalar(select(SocialConnection).where(SocialConnection.id == job.connection_id).with_for_update())
         checkpoint = False
-        analysis_scope_invalid = job.execution_kind == "analysis" and (connection is None
-            or not (connection.capabilities or {}).get("selected")
+        workspace=db.get(Workspace,job.workspace_id)
+        scope_invalid=(workspace is None or workspace.status!="active" or connection is None
+            or connection.provider!="facebook" or not (connection.capabilities or {}).get("selected")
             or "pages_read_user_content" not in (connection.granted_scopes or []))
-        if (analysis_scope_invalid or connection is None or connection.status != "connected" or not connection.encrypted_token
+        if (scope_invalid or connection.status != "connected" or not connection.encrypted_token
                 or connection.is_demo or connection.workspace_id != job.workspace_id or connection.encrypted_token != credential):
             job.status = "cancelled"
             job.coverage = "incomplete"
-            job.last_error = "Facebook Page disconnected during ingestion"
+            job.last_error = "Facebook Page authorization changed during ingestion"
             job.finished_at = now
+            if job.execution_kind=="analysis":
+                db.execute(text("UPDATE analysis_runs SET status='stopped',monitor_enabled=false,budget_approved=false,updated_at=:now WHERE job_id=:j"),{"j":job.id,"now":now})
+        elif job.execution_kind=="analysis" and not run_gate(db,job.id):
+            job.status="retry"
+            job.available_at=now+timedelta(seconds=5)
+            job.last_error="Analysis paused or budget blocked"
         else:
             saved = persist_page(db, job, page["comments"], now)
             checkpoint = True
@@ -219,7 +226,7 @@ def process_one_page(engine, settings: Settings, *, allow_analysis=False) -> boo
         return False
     job_id, owner = claim
     try:
-        post_id, ciphertext, cursor, page_id = _source_for_job(engine, job_id)
+        post_id, ciphertext, cursor, page_id = _source_for_job(engine, job_id, owner)
         token = decrypt_page_token(ciphertext, settings)
         with httpx.Client(timeout=15.0, follow_redirects=False) as client:
             result = fetch_comment_batch(client, settings, post_id, token, cursor, page_id=page_id, strict_paging=True)
@@ -254,8 +261,8 @@ def check_worker_ready(engine, settings: Settings) -> None:
             # A revision marker alone is insufficient: verify mapped columns
             # on the real relations used by the worker, without reading rows.
             revisions = connection.execute(text("SELECT version_num FROM alembic_version")).scalars().all()
-            if len(revisions) != 1 or revisions[0] in ("0001_baseline", "0002_comment_ingestion", "0003_comment_attachments", "0004_comment_versions", "0005_comment_filter_index", "0006_security_lifecycle", "0007_author_metadata", "0008_meta_rate_buckets", "0009_reconciliation", "0010_batch_foundation", "0011_webhook_inbox", "0012_private_media", "0013_processing_queue", "0014_analysis_runs"):
-                raise RuntimeError("Ingestion schema revision 0015 or compatible successor required")
+            if len(revisions) != 1 or revisions[0] in ("0001_baseline", "0002_comment_ingestion", "0003_comment_attachments", "0004_comment_versions", "0005_comment_filter_index", "0006_security_lifecycle", "0007_author_metadata", "0008_meta_rate_buckets", "0009_reconciliation", "0010_batch_foundation", "0011_webhook_inbox", "0012_private_media", "0013_processing_queue", "0014_analysis_runs", "0015_progress_statistics"):
+                raise RuntimeError("Ingestion schema revision 0016 or compatible successor required")
             for model in (CommentIngestionJob, SocialConnection, SocialPost, SocialAuthor, SocialComment, PostSyncState, CommentVersion, OutboxEvent, PostSyncSchedule):
                 connection.execute(select(model).limit(0))
             connection.execute(text("SELECT bucket_key,scope,next_allowed_at,cooldown_until FROM meta_rate_buckets LIMIT 0"))

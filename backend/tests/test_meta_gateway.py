@@ -75,3 +75,20 @@ def test_shared_budget_across_connections_and_cooldown_is_monotonic():
         row=conn.execute(text("SELECT throttled_count,granted_count FROM meta_rate_buckets WHERE bucket_key=:key"),
                          {"key":next(b.key for b in first if b.scope=="app")}).one()
         assert row.throttled_count==1 and row.granted_count==1
+
+
+@pytest.mark.skipif(os.getenv("SAFESPHERE_RUN_DB_TESTS")!="1",reason="Disposable PG only")
+def test_ss011_concurrent_shared_gateway_has_one_winner():
+    from concurrent.futures import ThreadPoolExecutor
+    from threading import Barrier
+    settings=get_settings().model_copy(update={"facebook_app_id":uuid4().hex,
+        "meta_app_min_interval_ms":60000,"meta_page_min_interval_ms":60000})
+    engine=get_engine()
+    barrier=Barrier(4)
+    def reserve(i):
+        barrier.wait(timeout=10)
+        return gateway.reserve(engine,gateway.buckets(settings,"ci-only",str(i)))
+    with ThreadPoolExecutor(max_workers=4) as pool:
+        values=list(pool.map(reserve,range(4)))
+    assert sum(x==0 for x in values)==1
+    assert all(x>=0 for x in values)
