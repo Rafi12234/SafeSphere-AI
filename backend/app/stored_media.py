@@ -42,20 +42,46 @@ def parse_range(value,size):
             return max(0,size-int(suffix[1])),size-1
     raise ValueError("Unsupported byte range")
 
+# Each LATERAL lookup is correlated to a requested primary key or exact-version
+# key. LIMIT prevents flattening into an unbounded join against the full
+# social_comments table when media rows are sparse at large post cardinalities.
+PAGE_MEDIA_SQL = """
+    SELECT m.id,m.comment_id,m.content_version,m.capture_status,
+        (m.capture_status='ready' AND a.status='ready' AND m.retention_until>now()
+          AND m.storage_key=a.storage_key AND m.sha256_hex=a.sha256_hex
+          AND m.mime_type=a.mime_type AND m.file_size_bytes=a.file_size_bytes) AS available
+    FROM unnest(CAST(:ids AS uuid[])) AS requested(comment_id)
+    JOIN LATERAL (
+        SELECT c.id,c.current_version FROM social_comments c
+        WHERE c.id=requested.comment_id
+          AND c.workspace_id=:w AND c.connection_id=:c AND c.post_id=:p
+          AND NOT c.is_demo AND c.source_status='available'
+        LIMIT 1
+    ) c ON true
+    JOIN LATERAL (
+        SELECT m.* FROM comment_media m
+        WHERE m.comment_id=c.id AND m.content_version=c.current_version
+          AND m.workspace_id=:w AND m.connection_id=:c AND m.post_id=:p
+          AND NOT m.is_demo
+        LIMIT 1
+    ) m ON true
+    LEFT JOIN LATERAL (
+        SELECT a.* FROM media_assets a
+        WHERE a.id=m.asset_id AND a.workspace_id=m.workspace_id
+          AND a.connection_id=m.connection_id
+        LIMIT 1
+    ) a ON true
+"""
+
+
 def page_media(db,workspace,connection,post,comments):
-    ids=[c.id for c in comments if c.attachment_metadata]
+    ids=list(dict.fromkeys(c.id for c in comments if c.attachment_metadata))
     if not ids:
         return {}
-    rows=db.execute(text("""SELECT m.id,m.comment_id,m.content_version,m.capture_status,
-          (m.capture_status='ready' AND a.status='ready' AND m.retention_until>now()
-            AND m.storage_key=a.storage_key AND m.sha256_hex=a.sha256_hex
-            AND m.mime_type=a.mime_type AND m.file_size_bytes=a.file_size_bytes) AS available
-        FROM comment_media m JOIN social_comments c ON c.id=m.comment_id AND c.current_version=m.content_version
-        LEFT JOIN media_assets a ON a.id=m.asset_id AND a.workspace_id=m.workspace_id AND a.connection_id=m.connection_id
-        WHERE m.workspace_id=:w AND m.connection_id=:c AND m.post_id=:p AND m.comment_id=ANY(:ids)
-          AND NOT m.is_demo AND NOT c.is_demo AND c.source_status='available'"""),
+    rows=db.execute(text(PAGE_MEDIA_SQL),
         {"w":workspace,"c":connection,"p":post,"ids":ids}).mappings().all()
     return {row["comment_id"]:dict(row) for row in rows}
+
 
 def view_attachment(comment,media,settings,workspace,connection,post):
     attachment=comment.attachment_metadata
