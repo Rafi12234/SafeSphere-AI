@@ -14,6 +14,7 @@ from sqlalchemy import select, text
 from sqlalchemy.orm import Session
 from .comment_versions import sync_state
 from .processing_queue import enqueue_stages
+from .run_state import run_record,run_gate
 from .models import CommentIngestionJob, SocialConnection, Workspace
 
 ACTIVE_JOB_STATUSES = ("pending","running","retry","awaiting_analysis")
@@ -41,20 +42,31 @@ def required_stages(snapshot):
     return tuple(stages)
 
 
-def open_batch(db, job, members, now):
-    """Called in the same transaction as source versions and page checkpoint."""
-    if job.execution_kind != "analysis" or job.status != "running" or len(members)>100:
+def insert_batch(db,job,members,now,*,lane,page_number):
+    """Persist exact-version membership, reuse ownership and stage envelopes."""
+    if job.execution_kind!="analysis" or len(members)>100 or lane not in ("history","fresh") or run_record(db,job.id) is None:
         raise ValueError("Invalid analysis batch state")
-    batch_id = uuid4()
-    scope = {"w":job.workspace_id,"c":job.connection_id,"p":job.post_id}
-    db.execute(text("""INSERT INTO analysis_batches(id,job_id,workspace_id,connection_id,post_id,page_number,member_count,created_at)
-        VALUES (:b,:j,:w,:c,:p,:n,:count,:now)"""),
-        {**scope,"b":batch_id,"j":job.id,"n":job.pages_fetched,"count":len(members),"now":now})
+    batch_id=uuid4()
+    scope={"w":job.workspace_id,"c":job.connection_id,"p":job.post_id}
+    db.execute(text("""INSERT INTO analysis_batches(id,job_id,workspace_id,connection_id,post_id,page_number,member_count,created_at,lane)
+        VALUES (:b,:j,:w,:c,:p,:n,:count,:now,:lane)"""),
+        {**scope,"b":batch_id,"j":job.id,"n":page_number,"count":len(members),"now":now,"lane":lane})
+    prior={r["comment_id"]:r for r in db.execute(text("""SELECT comment_id,content_version,outcome,owner_batch_id
+        FROM analysis_run_current WHERE job_id=:j AND comment_id=ANY(:ids)"""),
+        {"j":job.id,"ids":[m[0] for m in members]}).mappings().all()} if members else {}
     member_rows=[]
     stage_rows=[]
+    owners=[]
     for comment_id,version,snapshot in members:
-        stages=required_stages(snapshot)
-        member_rows.append({**scope,"b":batch_id,"id":comment_id,"v":version,"outcome":"pending" if stages else "unavailable"})
+        old=prior.get(comment_id)
+        same=old is not None and old["content_version"]==version
+        stages=() if same else required_stages(snapshot)
+        if same:
+            outcome="reused" if old["outcome"] in ("analyzed","reused") else old["outcome"]
+        else:
+            outcome="pending" if stages else "unavailable"
+            owners.append({**scope,"j":job.id,"b":batch_id,"id":comment_id,"v":version,"outcome":outcome})
+        member_rows.append({**scope,"b":batch_id,"id":comment_id,"v":version,"outcome":outcome})
         stage_rows.extend({"b":batch_id,"id":comment_id,"v":version,"stage":stage,
                            "status":"unavailable" if stage=="unknown_media" else "pending"} for stage in stages)
     if member_rows:
@@ -63,7 +75,20 @@ def open_batch(db, job, members, now):
     if stage_rows:
         db.execute(text("""INSERT INTO analysis_batch_stages(batch_id,comment_id,content_version,stage,status)
             VALUES (:b,:id,:v,:stage,:status)"""),stage_rows)
+    if owners:
+        db.execute(text("""INSERT INTO analysis_run_current(job_id,workspace_id,connection_id,post_id,comment_id,content_version,owner_batch_id,outcome)
+            VALUES (:j,:w,:c,:p,:id,:v,:b,:outcome)
+            ON CONFLICT(job_id,comment_id) DO UPDATE SET content_version=excluded.content_version,
+                owner_batch_id=excluded.owner_batch_id,outcome=excluded.outcome,updated_at=now()
+            WHERE analysis_run_current.content_version<excluded.content_version"""),owners)
     enqueue_stages(db,batch_id)
+    return batch_id
+
+
+def open_batch(db,job,members,now):
+    if job.status!="running":
+        raise ValueError("Invalid historical fetch state")
+    insert_batch(db,job,members,now,lane="history",page_number=job.pages_fetched)
     job.status="awaiting_analysis"
 
 
@@ -91,10 +116,10 @@ def advance_preparation(job, now, max_pages):
 
 
 def _try_close(db, job, now, max_pages):
-    if job.execution_kind!="analysis" or job.status!="awaiting_analysis":
+    if job.execution_kind!="analysis" or job.status!="awaiting_analysis" or not run_gate(db,job.id):
         return False
     batch=db.execute(text("""SELECT id,member_count FROM analysis_batches
-        WHERE job_id=:j AND status='open' FOR UPDATE"""),{"j":job.id}).mappings().one_or_none()
+        WHERE job_id=:j AND lane='history' AND status='open' FOR UPDATE"""),{"j":job.id}).mappings().one_or_none()
     if batch is None:
         raise ValueError("Missing open batch")
     ident=batch["id"]
@@ -113,10 +138,16 @@ def _try_close(db, job, now, max_pages):
         statuses=grouped.get((member["comment_id"],member["content_version"]),[])
         if outcome=="pending" or any(s not in TERMINAL_STAGE for s in statuses):
             return False
-        if outcome in ("analyzed","reused") and (not statuses or any(s not in GOOD_STAGE for s in statuses)):
+        if outcome=="analyzed" and (not statuses or any(s not in GOOD_STAGE for s in statuses)):
             return False
-        if outcome not in ("analyzed","reused"):
+        if outcome=="reused" and statuses and any(s not in GOOD_STAGE for s in statuses):
+            return False
+        if outcome not in ("analyzed","reused","superseded"):
             partial=True
+    db.execute(text("""UPDATE analysis_run_current r SET outcome=m.outcome,updated_at=:now
+        FROM analysis_batch_members m JOIN social_comments c ON c.id=m.comment_id AND c.current_version=m.content_version
+        WHERE r.owner_batch_id=m.batch_id AND r.comment_id=m.comment_id AND r.content_version=m.content_version
+          AND m.batch_id=:b AND m.outcome NOT IN ('pending','superseded')"""),{"b":ident,"now":now})
     job.analysis_partial=job.analysis_partial or partial
     db.execute(text("UPDATE analysis_batches SET status='closed',closed_at=:now WHERE id=:b"),
                {"b":ident,"now":now})
@@ -133,6 +164,9 @@ def _try_close(db, job, now, max_pages):
     else:
         job.status="pending"
         job.available_at=now+timedelta(milliseconds=500)
+    if job.status in ("completed","failed"):
+        db.execute(text("""UPDATE analysis_runs SET status=CASE WHEN monitor_enabled THEN status ELSE 'completed' END,
+            updated_at=:now WHERE job_id=:j"""),{"j":job.id,"now":now})
     job.updated_at=now
     return True
 

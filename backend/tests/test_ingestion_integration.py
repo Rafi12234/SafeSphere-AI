@@ -449,6 +449,9 @@ def test_d13_analysis_barrier_is_separate_from_preparation(monkeypatch):
         job=CommentIngestionJob(workspace_id=workspace,connection_id=conn_id,post_id=post_id,
                                 execution_kind="analysis",sync_mode="history",status="pending")
         db.add(job)
+        db.flush()
+        from app.run_state import register_synthetic_run
+        register_synthetic_run(db,job,configuration_key="a"*64,budget_approved=True)
         db.commit()
         job_id=job.id
     calls=[]
@@ -524,6 +527,9 @@ def test_d13_disconnect_cancels_waiting_batch(monkeypatch):
         job=CommentIngestionJob(workspace_id=workspace,connection_id=conn_id,post_id=post_id,
                                execution_kind="analysis",sync_mode="history",status="pending")
         db.add(job)
+        db.flush()
+        from app.run_state import register_synthetic_run
+        register_synthetic_run(db,job,configuration_key="a"*64,budget_approved=True)
         db.commit()
         job_id=job.id
     monkeypatch.setattr(ingestion_worker,"fetch_comment_batch",lambda *a,**k:{"comments":[{"id":"a","message":"CI"}],"next_cursor":"next"})
@@ -771,6 +777,9 @@ def test_ss046_modality_pools_and_fusion_gate(monkeypatch):
         job=CommentIngestionJob(workspace_id=workspace,connection_id=conn_id,post_id=post_id,
                                execution_kind="analysis",sync_mode="history",status="pending")
         db.add(job)
+        db.flush()
+        from app.run_state import register_synthetic_run
+        register_synthetic_run(db,job,configuration_key="a"*64,budget_approved=True)
         db.commit()
         job_id=job.id
     monkeypatch.setattr(ingestion_worker,"fetch_comment_batch",lambda *a,**k:{"comments":[
@@ -794,4 +803,136 @@ def test_ss046_modality_pools_and_fusion_gate(monkeypatch):
     # Stage completion is not a fabricated member result.
     assert not release_ready_batch(engine,job_id)
     assert client.delete("/facebook/connection",params={"connection_id":str(conn_id)},headers={"Origin":ORIGIN}).status_code==200
+    client.close()
+
+
+def test_ss050_5302_comments_54_sequential_batches(monkeypatch):
+    from sqlalchemy import text
+    from app.run_state import register_synthetic_run
+    from app.run_orchestrator import reconcile_run
+    settings=get_settings().model_copy(update={"comment_ingestion_enabled":True,
+        "facebook_token_encryption_key":Fernet.generate_key().decode()})
+    monkeypatch.setattr(ingestion,"get_settings",lambda:settings)
+    client,workspace=account()
+    conn,post=fixture_page(workspace,settings)
+    engine=get_engine()
+    with Session(engine) as db:
+        job=CommentIngestionJob(workspace_id=workspace,connection_id=conn,post_id=post,
+            execution_kind="analysis",sync_mode="history",status="pending")
+        db.add(job);db.flush()
+        register_synthetic_run(db,job,configuration_key="b"*64,budget_approved=True)
+        jid=job.id;db.commit()
+    calls=[]
+    def fetch(http,settings,post,token,after,**kwargs):
+        offset=int(after or 0)
+        calls.append(offset)
+        end=min(offset+100,5302)
+        return {"comments":[{"id":f"test-{i}","message":"synthetic text"} for i in range(offset,end)],
+                "next_cursor":str(end) if end<5302 else None}
+    monkeypatch.setattr(ingestion_worker,"fetch_comment_batch",fetch)
+    for i in range(54):
+        assert ingestion_worker.process_one_page(engine,settings,allow_analysis=True)
+        assert not ingestion_worker.process_one_page(engine,settings,allow_analysis=True)
+        with Session(engine) as db:
+            batch=db.execute(text("SELECT id,member_count FROM analysis_batches WHERE job_id=:j AND status='open'"),{"j":jid}).one()
+            assert batch.member_count==(2 if i==53 else 100)
+            # Bulk synthetic terminal receipts avoid 5,302 separate model-like transactions.
+            db.execute(text("""INSERT INTO analysis_stage_receipts(batch_id,comment_id,content_version,stage,adapter_kind,outcome)
+              SELECT batch_id,comment_id,content_version,stage,'synthetic','succeeded' FROM analysis_batch_stages WHERE batch_id=:b"""),{"b":batch.id})
+            db.execute(text("UPDATE analysis_batch_stages SET status='succeeded' WHERE batch_id=:b"),{"b":batch.id})
+            db.execute(text("UPDATE processing_tasks SET status='completed',finished_at=now() WHERE batch_id=:b"),{"b":batch.id})
+            db.commit()
+        assert reconcile_run(engine,jid)==1
+        with Session(engine) as db:
+            db.execute(text("UPDATE comment_ingestion_jobs SET available_at=now()-interval '1 second' WHERE id=:j"),{"j":jid});db.commit()
+    assert calls==list(range(0,5302,100))
+    with Session(engine) as db:
+        job=db.get(CommentIngestionJob,jid)
+        assert job.status=="completed" and job.pages_fetched==54 and job.comments_fetched==5302
+        assert db.execute(text("SELECT count(*) FROM analysis_run_current WHERE job_id=:j AND outcome='analyzed'"),{"j":jid}).scalar_one()==5302
+        assert db.execute(text("SELECT count(*) FROM analysis_batches WHERE job_id=:j AND status='closed'"),{"j":jid}).scalar_one()==54
+    client.close()
+
+
+def test_ss050_fresh_supersession_pause_budget_and_reuse(monkeypatch):
+    import hashlib,hmac,json
+    from sqlalchemy import text
+    from app import webhooks,webhook_worker
+    from app.run_state import register_synthetic_run,control_run
+    from app.run_orchestrator import route_fresh_batch,reconcile_run,process_synthetic_stage
+    from app.processing_queue import claim_task,settle_task,dispatch_outbox
+    settings=get_settings().model_copy(update={"comment_ingestion_enabled":True,"meta_gateway_enabled":True,
+        "meta_webhook_enabled":True,"meta_webhook_verify_token":"v"*40,"facebook_app_secret":"ci-secret",
+        "facebook_token_encryption_key":Fernet.generate_key().decode()})
+    monkeypatch.setattr(ingestion,"get_settings",lambda:settings)
+    monkeypatch.setattr(webhooks,"get_settings",lambda:settings)
+    client,workspace=account()
+    conn,post=fixture_page(workspace,settings)
+    engine=get_engine()
+    with Session(engine) as db:
+        c=db.get(SocialConnection,conn);c.provider_account_id="123456"
+        c.granted_scopes=[*c.granted_scopes,"pages_manage_metadata"]
+        db.commit()
+    assert client.put(f"/webhooks/posts/{post}/subscription",json={"enabled":True},headers={"Origin":ORIGIN}).status_code==200
+    with Session(engine) as db:
+        job=CommentIngestionJob(workspace_id=workspace,connection_id=conn,post_id=post,
+            execution_kind="analysis",sync_mode="history",status="pending")
+        db.add(job);db.flush()
+        register_synthetic_run(db,job,configuration_key="c"*64,monitor_enabled=True)
+        jid=job.id;db.commit()
+    calls=[]
+    def fetch(http,settings,post,token,after,**kwargs):
+        calls.append(after)
+        if after is None:
+            return {"comments":[{"id":"123456_1","message":"old"},{"id":"123456_2","message":"mixed","attachment":{"media_type":"gif"}}],"next_cursor":"second"}
+        return {"comments":[{"id":"123456_1","message":"edited"},{"id":"123456_3","message":"fresh"}],"next_cursor":None}
+    monkeypatch.setattr(ingestion_worker,"fetch_comment_batch",fetch)
+    assert not ingestion_worker.process_one_page(engine,settings,allow_analysis=True)
+    assert control_run(engine,jid,"approve_test_budget")
+    assert ingestion_worker.process_one_page(engine,settings,allow_analysis=True)
+    with Session(engine) as db:
+        old=db.scalar(select(SocialComment).where(SocialComment.post_id==post,SocialComment.provider_comment_id=="123456_1"))
+        old_id=old.id
+        db.execute(text("UPDATE processing_tasks SET available_at=now()-interval '1 hour' WHERE comment_id=:c"),{"c":old_id});db.commit()
+    leased=claim_task(engine,"text",workspace_id=workspace)
+    assert leased["comment_id"]==old_id
+    assert control_run(engine,jid,"pause")
+    assert claim_task(engine,"gif",workspace_id=workspace) is None
+    assert reconcile_run(engine,jid)==0
+    assert control_run(engine,jid,"resume")
+    for number,message,verb in [(1,"edited","edited"),(3,"fresh","add")]:
+        body=json.dumps({"object":"page","entry":[{"id":"123456","time":1797000000+number,"changes":[{"field":"feed","value":{
+            "item":"comment","verb":verb,"post_id":"123456_789012","comment_id":f"123456_{number}"}}]}]}).encode()
+        sig="sha256="+hmac.new(settings.facebook_app_secret.encode(),body,hashlib.sha256).hexdigest()
+        assert client.post("/webhooks/meta",content=body,headers={"X-Hub-Signature-256":sig}).status_code==200
+        monkeypatch.setattr(webhook_worker,"graph_get",lambda *a,**k:{"id":f"123456_{number}","message":message})
+        assert not webhook_worker.process_one_event(engine,settings)
+        assert webhook_worker.process_one_event(engine,settings,allow_analysis=True)
+    assert dispatch_outbox(engine,workspace_id=workspace)==4
+    assert route_fresh_batch(engine,jid)==2
+    assert route_fresh_batch(engine,jid)==0
+    def forbidden(*args):
+        raise AssertionError("stale write")
+    assert settle_task(engine,leased["id"],leased["lease_owner"],success=True,writer=forbidden)
+    assert not ingestion_worker.process_one_page(engine,settings,allow_analysis=True)
+    for pool in ("text","gif","fusion"):
+        while process_synthetic_stage(engine,pool,lambda pool,snapshot:"succeeded",workspace_id=workspace):
+            pass
+    reconcile_run(engine,jid)
+    with Session(engine) as db:
+        assert db.execute(text("SELECT count(*) FROM analysis_batches WHERE job_id=:j AND status='open'"),{"j":jid}).scalar_one()==0
+        assert db.execute(text("SELECT content_version FROM analysis_run_current WHERE job_id=:j AND comment_id=:c"),{"j":jid,"c":old_id}).scalar_one()==2
+        db.execute(text("UPDATE comment_ingestion_jobs SET available_at=now()-interval '1 second' WHERE id=:j"),{"j":jid});db.commit()
+    assert control_run(engine,jid,"block_budget")
+    assert not ingestion_worker.process_one_page(engine,settings,allow_analysis=True)
+    assert control_run(engine,jid,"approve_test_budget")
+    assert ingestion_worker.process_one_page(engine,settings,allow_analysis=True)
+    reconcile_run(engine,jid)
+    with Session(engine) as db:
+        assert db.get(CommentIngestionJob,jid).status=="completed"
+        assert db.execute(text("SELECT count(*) FROM analysis_run_current WHERE job_id=:j AND outcome IN ('analyzed','reused')"),{"j":jid}).scalar_one()==3
+        assert db.execute(text("SELECT count(*) FROM analysis_batch_members m JOIN analysis_batches b ON b.id=m.batch_id WHERE b.job_id=:j AND m.outcome='superseded'"),{"j":jid}).scalar_one()==1
+        assert db.execute(text("SELECT count(*) FROM analysis_batch_members m JOIN analysis_batches b ON b.id=m.batch_id WHERE b.job_id=:j AND m.outcome='reused'"),{"j":jid}).scalar_one()==2
+    assert calls==[None,"second"]
+    assert control_run(engine,jid,"stop")
     client.close()

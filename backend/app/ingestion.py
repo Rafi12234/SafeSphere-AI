@@ -20,6 +20,7 @@ from .config import get_settings
 from .authors import author_view
 from .comment_versions import sync_state
 from .batch_boundary import ACTIVE_JOB_STATUSES
+from .run_state import owns_post
 from .reconciliation import has_history, schedule_json, scheduler_ready
 from .stored_media import page_media,view_attachment
 from .db import get_db
@@ -93,6 +94,8 @@ def enqueue_comment_ingestion(payload: EnqueueInput, request: Request, db: Sessi
     if len(posts) != len(payload.post_ids):
         raise HTTPException(404, "Some selected posts are unavailable in this workspace")
 
+    if any(owns_post(db,workspace_id,post.id) for post in posts):
+        raise HTTPException(409,"An analysis run already owns this post")
     if payload.mode == "window":
         if not settings.meta_gateway_enabled:
             raise HTTPException(409, "Enable the shared Meta gateway before bounded refresh")
