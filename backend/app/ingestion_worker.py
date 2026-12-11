@@ -32,6 +32,7 @@ from .models import CommentIngestionJob, SocialAuthor, SocialComment, SocialConn
 from .comment_versions import persist_page, sync_state
 from .batch_boundary import open_batch, advance_preparation, _try_close
 from .reconciliation import enqueue_due
+from .webhook_worker import process_one_event
 from .models import PostSyncSchedule, Workspace
 from .posts_service import decrypt_page_token
 
@@ -284,7 +285,8 @@ def run_worker(*, check_only: bool = False) -> None:
             if time.monotonic() >= next_scheduler_tick:
                 next_scheduler_tick = time.monotonic() + 10
                 enqueue_due(engine, settings)
-            worked = process_one_page(engine, settings)
+            event_worked = process_one_event(engine, settings)
+            worked = process_one_page(engine, settings) or event_worked
         except Exception:
             # Keep process alive after transient DB failures. Exception bodies
             # must not be logged, as DB/HTTP errors may contain credentials.
