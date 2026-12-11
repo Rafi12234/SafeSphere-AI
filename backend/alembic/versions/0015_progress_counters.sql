@@ -52,7 +52,7 @@ LEFT JOIN (SELECT job_id,count(*) FILTER(WHERE status='closed' AND lane='history
 -- statement
 CREATE INDEX ix_analysis_current_comment ON analysis_run_current(comment_id);
 -- statement
-CREATE INDEX ix_analysis_real_latest ON analysis_runs(workspace_id,post_id,created_at DESC,job_id DESC) WHERE profile='real';
+CREATE INDEX ix_analysis_real_latest ON analysis_runs(workspace_id,post_id,((status IN ('active','paused'))) DESC,created_at DESC,job_id DESC) WHERE profile='real';
 -- statement
 CREATE FUNCTION ss_init_run_counter() RETURNS trigger LANGUAGE plpgsql AS $$
 BEGIN

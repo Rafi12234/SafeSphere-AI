@@ -851,6 +851,8 @@ def test_ss050_5302_comments_54_sequential_batches(monkeypatch):
         assert job.status=="completed" and job.pages_fetched==54 and job.comments_fetched==5302
         assert db.execute(text("SELECT count(*) FROM analysis_run_current WHERE job_id=:j AND outcome='analyzed'"),{"j":jid}).scalar_one()==5302
         assert db.execute(text("SELECT count(*) FROM analysis_batches WHERE job_id=:j AND status='closed'"),{"j":jid}).scalar_one()==54
+        assert tuple(db.execute(text("SELECT analyzed,pending,stale,history_closed FROM analysis_run_counters WHERE job_id=:j"),{"j":jid}).one())==(5302,0,0,54)
+        assert db.execute(text("SELECT saved FROM post_comment_counters WHERE post_id=:p"),{"p":post}).scalar_one()==5302
     client.close()
 
 
@@ -908,6 +910,10 @@ def test_ss050_fresh_supersession_pause_budget_and_reuse(monkeypatch):
         monkeypatch.setattr(webhook_worker,"graph_get",lambda *a,**k:{"id":f"123456_{number}","message":message})
         assert not webhook_worker.process_one_event(engine,settings)
         assert webhook_worker.process_one_event(engine,settings,allow_analysis=True)
+    with Session(engine) as db:
+        counters=db.execute(text("SELECT pending,stale FROM analysis_run_counters WHERE job_id=:j"),{"j":jid}).one()
+        assert tuple(counters)==(1,1)
+        assert db.execute(text("SELECT saved FROM post_comment_counters WHERE post_id=:p"),{"p":post}).scalar_one()==3
     assert dispatch_outbox(engine,workspace_id=workspace)==4
     assert route_fresh_batch(engine,jid)==2
     assert route_fresh_batch(engine,jid)==0
@@ -934,5 +940,34 @@ def test_ss050_fresh_supersession_pause_budget_and_reuse(monkeypatch):
         assert db.execute(text("SELECT count(*) FROM analysis_batch_members m JOIN analysis_batches b ON b.id=m.batch_id WHERE b.job_id=:j AND m.outcome='superseded'"),{"j":jid}).scalar_one()==1
         assert db.execute(text("SELECT count(*) FROM analysis_batch_members m JOIN analysis_batches b ON b.id=m.batch_id WHERE b.job_id=:j AND m.outcome='reused'"),{"j":jid}).scalar_one()==2
     assert calls==[None,"second"]
+    with Session(engine) as db:
+        counters=db.execute(text("SELECT analyzed,reused,pending,stale,history_closed,fresh_closed FROM analysis_run_counters WHERE job_id=:j"),{"j":jid}).one()
+        assert tuple(counters)==(3,0,0,0,2,1)
+    progress=client.get("/ingestion/posts/status",params={"post_ids":str(post)}).json()["posts"][0]["progress"]
+    assert progress["saved_unique"]==3 and progress["analysis"] is None
     assert control_run(engine,jid,"stop")
     client.close()
+
+
+def test_ss048_saved_reported_and_real_run_status(monkeypatch):
+    from sqlalchemy import text
+    settings=get_settings().model_copy(update={"comment_ingestion_enabled":True,
+        "facebook_token_encryption_key":Fernet.generate_key().decode()})
+    monkeypatch.setattr(ingestion,"get_settings",lambda:settings)
+    client,w=account();c,p=fixture_page(w,settings);engine=get_engine()
+    with Session(engine) as db:
+        db.execute(text("UPDATE social_posts SET comment_count=5302,last_synced_at=now() WHERE id=:p"),{"p":p})
+        job=CommentIngestionJob(workspace_id=w,connection_id=c,post_id=p,execution_kind="analysis",sync_mode="history",status="pending")
+        db.add(job);db.flush();jid=job.id
+        db.execute(text("""INSERT INTO analysis_runs(job_id,workspace_id,connection_id,post_id,profile,configuration_key,status)
+            VALUES(:j,:w,:c,:p,'real',:k,'paused')"""),{"j":jid,"w":w,"c":c,"p":p,"k":"d"*64})
+        db.commit()
+    progress=client.get("/ingestion/posts/status",params={"post_ids":str(p)}).json()["posts"][0]["progress"]
+    assert progress["saved_unique"]==0 and progress["provider_reported_total"]==5302
+    assert progress["analysis"]["status"]=="paused" and progress["analysis"]["owned_unique"]==0
+    assert progress["analysis"]["current_success"]==0 and progress["analysis"]["open_batches"]==[]
+    outsider,ow=account()
+    assert outsider.get("/ingestion/posts/status",params={"post_ids":str(p)}).status_code==404
+    with Session(engine) as db:
+        db.execute(text("UPDATE comment_ingestion_jobs SET status='cancelled' WHERE id=:j"),{"j":jid});db.commit()
+    outsider.close();client.close()

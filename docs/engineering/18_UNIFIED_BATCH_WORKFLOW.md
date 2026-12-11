@@ -36,3 +36,6 @@ D13 rebase, 0010: existing ingestion jobs explicitly execution_kind=preparation 
 
 ### SS-050 implementation boundary (0014)
 Internal run ownership and historical/fresh batches are durable; synthetic adapters/receipts are integration-test-only. A fresh lane can materialize at most 100 current version events independently of the history cursor, and stale workers cannot write newer-version results. Pause/budget gate blocks new claims and barrier release; stop cancels open work and local monitoring. Real model adapters, transactional monetary reservations and public Start Analysis remain G3 prerequisites. Synthetic results must never appear as real findings.
+
+### SS-048 progress contract (0015)
+Status endpoint reads maintained unique saved/available/versioned counts and current-version outcome buckets, including stale results. Source edits invalidate old successes immediately, even before fresh batch routing. Historical and fresh completed batch counts are separate; open batches have bounded member counts. The cached Facebook total is a reported estimate, never the denominator of a guaranteed progress percentage. Synthetic profiles do not appear in real analysis progress. Normal UI consumes this contract in SS-051.
