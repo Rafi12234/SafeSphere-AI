@@ -6,7 +6,7 @@ synthetic adapter, which writes receipts, never findings or provider charges.
 from datetime import datetime,timezone
 from sqlalchemy import text
 from sqlalchemy.orm import Session
-from .batch_boundary import insert_batch,_try_close,TERMINAL_STAGE,GOOD_STAGE
+from .batch_boundary import insert_batch,_try_close,TERMINAL_STAGE,GOOD_STAGE,real_receipts_valid
 from .comment_versions import sync_state
 from .processing_queue import claim_task,settle_task
 from .run_state import lock_run,run_gate
@@ -120,6 +120,8 @@ def reconcile_run(engine,job_id):
         closed=0
         for batch in batches:
             ident=batch["id"]
+            if run['profile']=='real' and not real_receipts_valid(db,ident):
+                continue
             _aggregate(db,job,run,ident,now)
             if batch["lane"]=="history":
                 if _try_close(db,job,now,20000):

@@ -129,6 +129,8 @@ def commit_result(engine,identity,owner,output,*,cost_event_id,media_prepared=No
     closed. The matching settled usage receipt is required; already incurred cost may
     remain recorded even when the result itself is stale.
     """
+    if identity.stage=="fusion":
+        raise ValueError("Fusion must use the deterministic component writer")
     if identity.stage=="text":
         from .ai_text import TextStageOutput
         validated=TextStageOutput.model_validate(output)
@@ -247,7 +249,18 @@ def current_results(db,workspace,connection,post,job,comment):
                 "batch_id":row["owner_batch_id"],"pool":row["stage"]}
             if current_media_context(db,scope,completion=True)!=row["context_hash"]:
                 stale_media.add(row["stage"])
+    stale_fusion=False
+    fusion=next((r for r in rows if r["stage"]=="fusion"),None)
+    if fusion:
+        from .ai_fusion import components,fingerprint
+        scope={"workspace_id":workspace,"connection_id":connection,"post_id":post,
+            "comment_id":comment,"content_version":fusion["content_version"],"batch_id":fusion["owner_batch_id"],"pool":"fusion"}
+        try:
+            items=components(db,scope)
+            stale_fusion=items is None or fingerprint(items)!=fusion["input_hash"] or fusion["input_hash"]!=fusion["context_hash"]
+        except ValueError:
+            stale_fusion=True
     return [{k:v for k,v in row.items() if k not in ("input_hash","context_hash","content_version","owner_batch_id")}
             for row in rows if row["stage"] not in stale_media
             and not (stale_text and row["stage"]=="text")
-            and not ((stale_text or stale_media) and row["stage"]=="fusion")]
+            and not ((stale_text or stale_media or stale_fusion) and row["stage"]=="fusion")]
