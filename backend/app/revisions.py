@@ -137,8 +137,10 @@ def read(db,w,c,a,case,report,ident):
 def purge_expired(engine):
     from sqlalchemy.orm import Session
     with Session(engine) as db:
-        db.execute(text("""DELETE FROM report_revision_messages WHERE thread_id IN
-            (SELECT id FROM report_revision_threads WHERE retention_until<=now() AND state<>'expired' LIMIT 100)"""))
-        db.execute(text("""UPDATE report_revision_threads SET state='expired',proposal=NULL,proposal_hash=NULL WHERE id IN
-            (SELECT id FROM report_revision_threads WHERE retention_until<=now() AND state<>'expired' LIMIT 100)"""))
+        db.execute(text("""WITH selected AS (
+            SELECT id FROM report_revision_threads WHERE retention_until<=now() AND state<>'expired'
+            ORDER BY retention_until,id LIMIT 100 FOR UPDATE SKIP LOCKED
+          ), erased AS (DELETE FROM report_revision_messages m USING selected s WHERE m.thread_id=s.id)
+          UPDATE report_revision_threads t SET state='expired',proposal=NULL,proposal_hash=NULL
+          FROM selected s WHERE t.id=s.id"""))
         db.commit()

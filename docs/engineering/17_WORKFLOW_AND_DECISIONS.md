@@ -228,3 +228,5 @@ SS-036: real owner billing UI and decimal/date state tests, no fake prices/payme
 SS-037: opt-in redacted health sampler and alerts, bounded API process latency, throttled worker heartbeats, disposable PG backup/restore drill. Production observability transport and coordinated object restore pending. CI pending.
 
 SS-038: isolated aggregate harness and explicit full 10M job, bounded scope/latency tests, redundant enqueue audit/reload optimization. No scale threshold changed. CI and full aggregate result pending.
+
+SS-039: opt-in auth throttling, bounded login input, modern privacy dependency review and owner UI; atomic revision expiry and active A4 actor check. No external legal or deletion signoff. CI pending.

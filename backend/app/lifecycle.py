@@ -16,6 +16,7 @@ from .facebook import cancel_connection_jobs, _audit
 from .models import SocialConnection, Workspace
 from .security import verify_password
 from .media_retention import review_assets
+from . import privacy
 
 router = APIRouter(prefix="/lifecycle", tags=["data-lifecycle"])
 SessionDep = Annotated[Session, Depends(get_db)]
@@ -135,7 +136,7 @@ def complete_local_deletion(connection_id: UUID, request_id: UUID, payload: Purg
         OR EXISTS (SELECT 1 FROM analysis_batches WHERE workspace_id=:w AND connection_id=:c)
         OR EXISTS (SELECT 1 FROM media_assets WHERE workspace_id=:w AND connection_id=:c)
     """), params).scalar_one()
-    if dependencies:
+    if dependencies or privacy.inventory(db,workspace,conn.id)['operator_review_required']:
         raise HTTPException(409, "Dependent evidence, media or analysis requires privacy operator review")
     db.execute(text("UPDATE social_comments SET parent_comment_id=NULL WHERE workspace_id=:w AND connection_id=:c AND NOT is_demo"), params)
     deleted = db.execute(text("DELETE FROM social_comments WHERE workspace_id=:w AND connection_id=:c AND NOT is_demo"), params).rowcount
@@ -164,3 +165,8 @@ def media_retention_status(connection_id: UUID,request: Request,db: SessionDep,
                            after_id: UUID|None=Query(default=None),limit: int=Query(default=25,ge=1,le=100)):
     _,workspace,conn=owner_connection(request,db,connection_id)
     return review_assets(db,workspace,conn.id,conn.retention_days,after=after_id,limit=limit)
+
+@router.get('/connections/{connection_id}/deletion-review')
+def deletion_review(connection_id:UUID,request:Request,db:SessionDep):
+    _,workspace,conn=owner_connection(request,db,connection_id)
+    return privacy.inventory(db,workspace,conn.id)

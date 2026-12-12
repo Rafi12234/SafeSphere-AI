@@ -83,8 +83,8 @@ def enqueue(db,w,c,actor,case,request,settings,*,commit=True):
 
 def _scope(db,row):
     evidence.lock_scope(db,row["workspace_id"],row["connection_id"])
-    if not db.execute(text("""SELECT EXISTS(SELECT 1 FROM workspace_memberships WHERE workspace_id=:w AND user_id=:u
-        AND role IN ('owner','admin') AND status='active')"""),{"w":row["workspace_id"],"u":row["actor_user_id"]}).scalar_one():
+    if not db.execute(text("""SELECT EXISTS(SELECT 1 FROM workspace_memberships m JOIN users u ON u.id=m.user_id WHERE m.workspace_id=:w AND m.user_id=:u
+        AND m.role IN ('owner','admin') AND m.status='active' AND u.is_active)"""),{"w":row["workspace_id"],"u":row["actor_user_id"]}).scalar_one():
         raise ValueError("Report requester no longer authorized")
     case=evidence.case_row(db,row["workspace_id"],row["connection_id"],row["case_id"])
     if not case or case["revision"]!=row["case_revision"] or case["status"]=="closed" or row["retention_until"]<=now() or digest(row["input_manifest"])!=row["input_hash"]:
