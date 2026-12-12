@@ -109,8 +109,8 @@ def start_run(engine,settings,workspace,post,actor,*,models,cap_usd,monitor=Fals
             escalation=route_for_start(db,workspace,conn.id,models["text"])
             if escalation is None:
                 raise ValueError("Approved stronger-model route required")
-        key=digest([[[x["stage"],str(x["model"]),x["prompt"],x["policy"],x["extractor"]] for x in configs],
-            str(escalation) if escalation else None])
+        base_config=[[x["stage"],str(x["model"]),x["prompt"],x["policy"],x["extractor"]] for x in configs]
+        key=digest([base_config,str(escalation)] if escalation else base_config)
         if existing:
             budget=db.execute(text("SELECT cap_usd FROM ai_run_budgets WHERE job_id=:j"),
                 {"j":existing["job_id"]}).scalar_one_or_none()

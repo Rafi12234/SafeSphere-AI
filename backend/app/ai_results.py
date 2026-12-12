@@ -166,9 +166,13 @@ def commit_result(engine,identity,owner,output,*,cost_event_id,media_prepared=No
             if prepared is None or (prepared.input_hash,prepared.context_hash)!=(identity.input_hash,identity.context_hash):
                 raise ValueError("Text context changed; result cannot become current")
             validate_against_input(validated,prepared)
+            from .a1_escalation import verify,needed
             if escalation is not None:
-                from .a1_escalation import verify
                 escalation_receipt=verify(db,row,identity,prepared,validated.model_dump(mode="json"),escalation)
+            elif needed(validated.model_dump(mode="json")) and db.execute(text(
+                "SELECT EXISTS(SELECT 1 FROM analysis_run_text_escalation WHERE job_id=:j)"),
+                {"j":identity.job_id}).scalar_one():
+                raise ValueError("Pinned escalation requires explicit assessment outcome")
         if row["pool"] in ("image","gif","video"):
             from .ai_media_contract import current_media_context
             if current_media_context(db,row,lock=True,completion=True)!=identity.context_hash:
