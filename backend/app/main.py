@@ -79,3 +79,6 @@ app.include_router(incidents_router)
 
 from .evidence_api import router as evidence_router
 app.include_router(evidence_router)
+
+from .policy_api import router as policy_router
+app.include_router(policy_router)
