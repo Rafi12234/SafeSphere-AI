@@ -100,5 +100,5 @@ function OwnerBilling({workspace}:{workspace:string}){
 }
 export default function BillingPage(){
  const me=useMe();
- return <AppShell title="Billing and usage">{me.isLoading?<p>Checking workspace…</p>:me.error?<p role="alert">{me.error.message}</p>:me.data?.role!=="owner"?<p>Billing review is available to workspace owners.</p>:<OwnerBilling key={me.data.workspace_id} workspace={me.data.workspace_id}/>}</AppShell>;
+ return <AppShell title="Billing and usage">{me.isLoading?<p>Checking workspace…</p>:me.error?<p role="alert">{me.error.message}</p>:me.data?.role!=="owner"?<p>Billing review is available to workspace owners.</p>:<OwnerBilling key={me.data.workspaceId} workspace={me.data.workspaceId}/>}</AppShell>;
 }
