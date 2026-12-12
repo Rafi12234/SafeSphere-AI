@@ -77,7 +77,7 @@
 | Task / DRI | Status | Depends | Deliverable and exit |
 |---|---|---|---|
 | SS-028 M2/M4/M1 | PARTIAL — typed read-only gateway; CI pending; controlled draft/run tools follow | 012,021,025,026 | Three typed logical MCP servers; Social read tools may develop earlier after G1; scoped ACL, audit and injection tests |
-| SS-029 M4/M3 | TODO | 028 | A5 grounded copilot, bounded tools, revision proposals, no send capability |
+| SS-029 M4/M3 | PARTIAL — local and approved paid reference turns, CI pending; revision proposals follow | 028 | A5 grounded copilot, bounded tools, revision proposals, no send capability |
 | SS-030 M2/M1 | TODO | 029 | Telegram link/verified inbox, notification/feedback, safe deep links |
 | SS-031 M2/M1 | DEFERRED — owner chose Telegram only | 030 | WhatsApp Business integration subject to provider approval/templates/consent |
 | SS-032 M4/M5 | TODO | 026,029,030 | Multi-turn review and immutable new report versions |
@@ -242,3 +242,5 @@ SS-027: Cases screen selects exact current incident evidence, opens scoped immut
 SS-026 #65 merged at 54a11dc983eb8baf6b3b05f552f5d2d0fb06e589; standard CI 48990334759, storage 48990334765 and scale 48990334779 passed. SS-027 follow-up: paid mode appears only for an actual currently approved provider route (including a configured key), not flags alone; stale evidence selections and closed cases cannot be submitted, current jobs can be refreshed, and exact selected snapshot contents are visible in version comparison. CI pending.
 
 G5 owner scope: SS-031 WhatsApp deferred, six active tasks. Telegram feedback/revision and authenticated deep links; final exact-package approval in SafeSphere web app only. G4 #69 merged d20e132cb905fcede4ada04c11b45e075ed10646; post-merge CI 48991547446 passed. SS-028 read-only internal tool gateway coded; CI pending, mutations not yet exposed.
+
+SS-029 first slice: A5 scoped typed explicit-context turn UI/API, durable local/optional paid reference selection (no free-form legal claims), separate approved model/price/transfer, workspace cost reserve and actual receipt, ambiguity hold, bounded reference context and revalidation, 24-hour maximum turn retention. CI pending; model evaluation, revision proposals and natural routing remain open.

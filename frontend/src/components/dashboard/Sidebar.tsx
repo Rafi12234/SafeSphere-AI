@@ -21,6 +21,7 @@ const NAV_ITEMS = [
   { title: "Scans", href: "/scans", icon: Search },
   { title: "Cases", href: "/cases", icon: Briefcase },
   { title: "Reports", href: "/reports", icon: FileCheck2 },
+  { title: "Copilot", href: "/copilot", icon: Search },
   { title: "Settings", href: "/settings", icon: Settings },
 ];
 

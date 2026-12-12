@@ -13,6 +13,7 @@ export const config = {
     "/scans/:path*",
     "/cases/:path*",
     "/reports/:path*",
+    "/copilot/:path*",
     "/settings/:path*",
   ],
 };

@@ -208,3 +208,5 @@ SS-026 tests include actual Bengali PDF font embedding and extraction, immutable
 SS-027: Cases screen selects exact current incident evidence, opens scoped immutable case, previews retained snapshot media through full-hash verified private streaming, prepares local/approved A4 draft with user note/date/public legal terms, job progress, report version preview/comparison/download and exact hash-bound internal review. New version supersedes earlier review; no external delivery. UI permission and selection tests, optimistic review and cross-tenant tests. CI pending.
 
 G5 decision: Telegram-only delivery of minimal notifications/feedback; WhatsApp SS-031 deferred. Final approval remains deterministic step-up web flow, not chat text. SS-028 first slice adds scoped typed read-only logical tool gateway; tests pending. No production activation or live model calls.
+
+SS-029 first slice: A5 durable local and optional approved paid reference turns, scope and context recheck, separate approval/actual meter, bounded question retention and ambiguous submission hold; no autonomous actions. CI pending; activation and revision integration pending.
