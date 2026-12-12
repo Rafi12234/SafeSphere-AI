@@ -65,11 +65,11 @@
 
 | Task / DRI | Status | Depends | Deliverable and exit |
 |---|---|---|---|
-| SS-022 M4/M1 | CODED — scoped immutable evidence snapshots; CI pending | 020,044 | Real cases, selected snapshots, hashes/provenance, custody and retention |
-| SS-023 M4 | CODED — official register and research candidates; CI/domain approval pending | policy research may parallel G1 | Approved Bangladesh official primary source register, effective dates and rights |
+| SS-022 M4/M1 | CODED/TESTED #61 — scoped immutable evidence snapshots | 020,044 | Real cases, selected snapshots, hashes/provenance, custody and retention |
+| SS-023 M4 | CODED/TESTED #62 — official register; domain approval pending | policy research may parallel G1 | Approved Bangladesh official primary source register, effective dates and rights |
 | SS-024 M4/M1 | CODED — exact-span FTS and pgvector retrieval; CI pending | 023 | Parser/chunks/FTS+pgvector, versioned index, hybrid retrieval |
 | SS-025 M4/M3 | CODED — exact citation verification and abstention; CI pending | 024 | Citation verification, freshness and abstention, adversarial eval |
-| SS-026 M4 | TODO | 022,025 | A4 report writer, versioned Bengali-capable PDF, manifest/hash, source citations |
+| SS-026 M4 | CODED — report jobs, A4 metering and private PDF; CI pending | 022,025 | A4 report writer, versioned Bengali-capable PDF, manifest/hash, source citations |
 | SS-027 M5 | TODO | 022,026 | Cases UI, evidence preview, PDF download, report comparison/review |
 
 ## G5 — MCP, A5, notifications and approved delivery
@@ -232,3 +232,7 @@ SS-023: official public source/version register, explicit rights, source and tra
 SS-024: exact Unicode legal section spans, source-bound versioned index, PostgreSQL simple FTS and optional 1536-dimensional pgvector HNSW + reciprocal-rank fusion. Standard CI uses pgvector PG16; other environments without extension explicitly use lexical-only retrieval. Operator supplies reviewed embedding manifest and same-model query vector; no invented vectors or private evidence in shared index. Bounded historical applicability and freshness, index approval required. Automatic embedding provider selection/generation and actual Bengali retrieval quality remain activation gates. CI pending.
 
 SS-025: exact source/version/chunk/hash/Unicode quote validation on every retrieval; current approval/freshness/date filters, unreturned or duplicated citations rejected, ambiguous versions/no sources abstain, retrieved text never executed. Bounded authenticated public policy API and offline reviewed recall/citation/abstention metrics. Exact text is not proof of legal relevance; substantive interpretation and real adversarial quality evaluation require domain review. CI pending.
+
+SS-026: durable local and optional actual paid A4 report jobs, exact selected evidence/source citation manifest, scoped approved model+transfer, per-request maximum and shared workspace reserve/actual ledger, ambiguous no-resend, structured bounded reference selection only, escaped Bengali-capable PDF with page numbers and hashes in private object storage, immutable report version and authorized exact download. No external action or legal verdict. CI and storage/PDF tests pending; real model and legal corpus activation pending.
+
+SS-026 tests include actual Bengali PDF font embedding and extraction, immutable bytes and versions, scoped download and anonymous S3 denial, real A4 request adapter with mock HTTP and exact shared workspace charge; no actual paid calls. Expired submission latches become explicit ambiguous holds; active case job unique, no concurrent version race. Policy reduction clamps effective snapshot retention. CI pending.

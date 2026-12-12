@@ -568,3 +568,8 @@ def test_ss049_integrated_mixed_ai_two_page_benchmark(monkeypatch):
             "limitations":"Mock provider usage/latency; not real price, accuracy or production SLA."},allow_nan=False))
     finally:
         client.close()
+
+
+def test_real_private_a4_bengali_report(monkeypatch,tmp_path):
+    from test_ai_incidents import exercise_cases_and_reports
+    exercise_cases_and_reports(monkeypatch,tmp_path,real_storage=True)

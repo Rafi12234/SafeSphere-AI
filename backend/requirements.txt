@@ -14,3 +14,6 @@ boto3>=1.36,<2
 
 # SS-019 decoder; review security releases before deployment.
 Pillow==13.0.0
+
+# SS-026 static Bengali-capable PDF renderer; Pango and Noto Sans Bengali required.
+weasyprint==70.0

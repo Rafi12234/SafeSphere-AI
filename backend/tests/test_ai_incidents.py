@@ -8,7 +8,7 @@ import pytest
 from sqlalchemy import text
 from sqlalchemy.orm import Session
 from cryptography.fernet import Fernet
-from app import ai_incidents,incidents_api,evidence_api
+from app import ai_incidents,incidents_api,evidence_api,reports_api,a4_reports,a4_provider
 from app.ai_results import digest,commit_result
 from app.ai_text import prepare_text_stage
 from app.ai_costs import reserve_call,mark_submitted,settle_usage
@@ -32,12 +32,35 @@ def test_group_scope_unknown_and_week():
     assert key(x,a,scope=uuid4())!=key(x,a)
 
 @pytest.mark.skipif(os.getenv("SAFESPHERE_RUN_DB_TESTS")!="1",reason="Disposable PostgreSQL required")
-def test_incident_groups_current_receipts_and_review(monkeypatch):
+def test_incident_groups_current_receipts_and_review(monkeypatch,tmp_path):
+    exercise_cases_and_reports(monkeypatch,tmp_path)
+
+def exercise_cases_and_reports(monkeypatch,tmp_path,real_storage=False):
     url=urlsplit(os.environ["DATABASE_URL"])
-    assert url.hostname in ("localhost","127.0.0.1") and url.username=="safesphere_ci"
+    assert url.hostname in ("localhost","127.0.0.1") and url.username==("safesphere_media_ci" if real_storage else "safesphere_ci")
     settings=get_settings().model_copy(update={"facebook_token_encryption_key":Fernet.generate_key().decode(),"ai_incidents_enabled":True,"ai_evidence_enabled":True})
     monkeypatch.setattr(incidents_api,"get_settings",lambda:settings)
     monkeypatch.setattr(evidence_api,"get_settings",lambda:settings)
+    settings=settings.model_copy(update={"ai_reports_enabled":True,"ai_a4_enabled":True,"ai_a4_data_transfer_approved":True,
+        "ai_openai_api_key":"fixture-key","media_storage_enabled":True,"media_s3_endpoint":"http://127.0.0.1:9000",
+        "media_s3_allow_local_http":True,"media_s3_bucket":"safesphere-a4-ci","media_s3_access_key":"media-ci-access","media_s3_secret_key":"media-ci-secret-only"})
+    from app.media_storage import PrivateStorage,StorageError
+    from io import BytesIO
+    from hashlib import sha256
+    import subprocess,json,httpx
+    from decimal import Decimal
+    class MemoryStorage:
+        def __init__(self):self.objects={}
+        def put_verified(self,key,source,hash,size,mime):
+            raw=source.read();assert len(raw)==size and sha256(raw).hexdigest()==hash
+            self.objects[key]=raw
+        def open_verified(self,key,hash,size,mime):
+            if key not in self.objects:raise StorageError("Missing fixture")
+            return BytesIO(self.objects[key])
+    store=PrivateStorage(settings) if real_storage else MemoryStorage()
+    if real_storage:store.client.create_bucket(Bucket=store.bucket)
+    monkeypatch.setattr(reports_api,"get_settings",lambda:settings)
+    monkeypatch.setattr(reports_api,"PrivateStorage",lambda _:store)
     client,w=account();other,ow=account()
     c,p=fixture_page(w,settings);p2=uuid4()
     engine=get_engine();now=datetime.now(timezone.utc)
@@ -114,6 +137,67 @@ def test_incident_groups_current_receipts_and_review(monkeypatch):
         snapshot=client.get("/evidence-cases/"+case).json()
         assert len(snapshot["items"])==2
         assert all(i["sha256"]==digest(i["manifest"]) for i in snapshot["items"])
+        # Local report: real Bengali PDF rendering with private storage protocol
+        # in the S3 workflow; exact hash and cross-tenant refusal.
+        report_request={"request_id":str(uuid4()),"expected_revision":1,"evidence_ids":[i["id"] for i in snapshot["items"]],
+            "as_of":now.date().isoformat(),"language":"bn","review_note":"বাংলা পরীক্ষা <script>not markup</script>",
+            "requested_action":"Human review only","mode":"local"}
+        path="/evidence-cases/"+case+"/reports"
+        queued=client.post(path,json=report_request,headers={"Origin":ORIGIN})
+        assert queued.status_code==200,queued.text
+        jid=UUID(queued.json()["job_id"])
+        assert client.post(path,json=report_request,headers={"Origin":ORIGIN}).json()["job_id"]==str(jid)
+        assert a4_reports.process_one(engine,settings,w,jid,storage_factory=lambda _:store)=="ready"
+        versions=client.get(path).json()["versions"];first=versions[0]
+        url=path+"/"+first["id"]
+        downloaded=client.get(url+"/pdf")
+        assert downloaded.status_code==200,downloaded.text[:200] if downloaded.status_code!=200 else ""
+        assert downloaded.content.startswith(b"%PDF-") and sha256(downloaded.content).hexdigest()==first["document_sha256"]
+        assert other.get(url+"/pdf").status_code==404
+        doc=tmp_path/"report.pdf";doc.write_bytes(downloaded.content)
+        fonts=subprocess.run(["pdffonts",str(doc)],check=True,capture_output=True,text=True).stdout
+        assert "Bengali" in fonts and "yes" in fonts
+        extracted=subprocess.run(["pdftotext",str(doc),"-"],check=True,capture_output=True,text=True).stdout
+        assert "Human review only" in extracted and "Evidence report" in extracted
+        if real_storage:
+            with Session(engine) as db:
+                key=db.execute(text("SELECT document_storage_key FROM report_versions WHERE id=:id"),{"id":first["id"]}).scalar_one()
+            assert httpx.get(settings.media_s3_endpoint+"/"+store.bucket+"/"+key,timeout=5).status_code==403
+        # Actual A4 adapter path with synthetic metered response (no network).
+        with Session(engine) as db:
+            name="fixture-report-"+uuid4().hex
+            model=db.execute(text("""INSERT INTO model_registry(provider,model_id,revision,stage,capability_key,verification_source,verified_at,enabled)
+                VALUES('openai',:n,'1','report',:hash,'synthetic',now(),true) RETURNING id"""),{"n":name,"hash":digest("fixture")}).scalar_one()
+            price=db.execute(text("""INSERT INTO ai_price_catalog(model_revision_id,mode,currency,rates,markup_eligible,source,effective_at,verified_at)
+                VALUES(:m,'online','USD','{"input_tokens":"0.00001","cached_input_tokens":"0.000001","output_tokens":"0.00002"}',true,'fixture',now(),now()) RETURNING id"""),{"m":model}).scalar_one()
+            owner=db.execute(text("SELECT user_id FROM workspace_memberships WHERE workspace_id=:w AND role='owner'"),{"w":w}).scalar_one()
+            db.execute(text("""INSERT INTO ai_report_approvals(model_revision_id,price_id,prompt_key,evaluation_artifact_hash,max_input_tokens,max_output_tokens,approved_at,expires_at)
+                VALUES(:m,:p,:key,:key,32768,1024,now(),now()+interval '1 day')"""),{"m":model,"p":price,"key":a4_provider.PROMPT_KEY})
+            db.execute(text("""INSERT INTO ai_report_transfer_approvals(workspace_id,connection_id,approved_by,prompt_key,approved_at,expires_at)
+                VALUES(:w,:c,:u,:key,now(),now()+interval '1 day')"""),{"w":w,"c":c,"u":owner,"key":a4_provider.PROMPT_KEY})
+            db.commit()
+        settings=settings.model_copy(update={"ai_a4_model_revision":str(model)})
+        calls=[]
+        def handler(req):
+            data=json.loads(json.loads(req.content)["input"][1]["content"]);calls.append(data)
+            assert "author_display_name" not in str(data) and "provider_comment_id" not in str(data)
+            result={"evidence_ids":[i["id"] for i in data["evidence"]],"citation_ids":[],"focus":["human_review"]}
+            return httpx.Response(200,json={"id":"resp_"+uuid4().hex,"model":name,"service_tier":"default","status":"completed",
+                "usage":{"input_tokens":100,"input_tokens_details":{"cached_tokens":20},"output_tokens":40,"output_tokens_details":{"reasoning_tokens":0},"total_tokens":140},
+                "output":[{"type":"message","role":"assistant","status":"completed","content":[{"type":"output_text","text":json.dumps(result)}]}]})
+        paid={**report_request,"request_id":str(uuid4()),"mode":"ai","max_charge_usd":"1"}
+        queued=client.post(path,json=paid,headers={"Origin":ORIGIN})
+        assert queued.status_code==200,queued.text
+        paid_id=UUID(queued.json()["job_id"])
+        factory=lambda:httpx.Client(transport=httpx.MockTransport(handler))
+        assert a4_reports.process_one(engine,settings,w,paid_id,client_factory=factory,storage_factory=lambda _:store)=="rendering"
+        assert a4_reports.process_one(engine,settings,w,paid_id,client_factory=factory,storage_factory=lambda _:store)=="ready"
+        assert len(calls)==1
+        with Session(engine) as db:
+            assert db.execute(text("SELECT total_usd FROM ai_report_cost_events WHERE job_id=:id"),{"id":paid_id}).scalar_one()==Decimal("0.002106")
+        versions=client.get(path).json()["versions"]
+        assert [v["version_number"] for v in versions]==[2,1]
+        assert client.get(url+"/pdf").content==downloaded.content
         # Duplicate queue delivery is idempotent; source edit invalidates the current evidence.
         comment=UUID(detail["evidence"][0]["comment_id"])
         with Session(engine) as db:
