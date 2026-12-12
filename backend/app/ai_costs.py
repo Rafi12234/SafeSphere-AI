@@ -14,6 +14,9 @@ from .processing_queue import _lock_task
 from .ai_results import _identity
 
 def _current_input(db,task,identity):
+    if task['pool'] in ('image','gif','video'):
+        from .ai_media_contract import current_media_context
+        return current_media_context(db,task,lock=True)==identity.context_hash
     if task['pool']!='text':
         return True
     from .ai_text import load_text_input

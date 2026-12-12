@@ -34,7 +34,7 @@ class MediaSource:
     size: int
     mime: str
 
-def load_source(db,task,*,lock=False):
+def load_source(db,task,*,lock=False,completion=False):
     kind=task["pool"]
     if kind not in MIMES or not task.get("batch_id"):
         return None
@@ -58,8 +58,8 @@ def load_source(db,task,*,lock=False):
           AND m.capture_status='ready' AND a.status='ready'
           AND m.storage_key=a.storage_key AND m.sha256_hex=a.sha256_hex
           AND m.mime_type=a.mime_type AND m.file_size_bytes=a.file_size_bytes
-          AND b.status='open' AND r.profile='real' AND r.status='active' AND r.budget_approved"""
-          +(" FOR SHARE OF m,a,c,sc" if lock else "")),task).mappings().one_or_none()
+          AND r.profile='real' AND (:completion OR (b.status='open' AND r.status='active' AND r.budget_approved))"""
+          +(" FOR SHARE OF m,a,c,sc" if lock else "")),{**task,"completion":completion}).mappings().one_or_none()
     if row is None:
         return None
     source=MediaSource(row["asset_id"],row["occurrence_id"],task["workspace_id"],task["connection_id"],

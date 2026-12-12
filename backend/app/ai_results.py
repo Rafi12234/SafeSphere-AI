@@ -99,6 +99,10 @@ def prepare_stage(engine,task_id,owner,*,input_hash,context_hash):
             prepared=load_text_input(db,row,lock=True)
             if prepared is None or (prepared.input_hash,prepared.context_hash)!=(input_hash,context_hash):
                 return None
+        if row["pool"] in ("image","gif","video"):
+            from .ai_media_contract import current_media_context
+            if current_media_context(db,row,lock=True)!=context_hash:
+                return None
         return _identity(db,row,input_hash,context_hash)
 
 def _params(row,ident):
@@ -118,7 +122,7 @@ def _link(db,row,result_id,reused,outcome,cost_event_id=None):
         AND comment_id=:comment_id AND content_version=:content_version AND stage=:pool"""),
         {**row,"outcome":"reused" if reused and outcome=="succeeded" else outcome})
 
-def commit_result(engine,identity,owner,output,*,cost_event_id):
+def commit_result(engine,identity,owner,output,*,cost_event_id,media_prepared=None):
     """Validate and atomically bind a trusted adapter's result to its stage.
 
     A lost lease, superseded version, changed config or revoked scope fails
@@ -128,9 +132,19 @@ def commit_result(engine,identity,owner,output,*,cost_event_id):
     if identity.stage=="text":
         from .ai_text import TextStageOutput
         validated=TextStageOutput.model_validate(output)
+    elif identity.stage in ("image","gif","video"):
+        from .ai_media_contract import MediaStageOutput,validate_media_output
+        validated=MediaStageOutput.model_validate(output)
+        if media_prepared is None or (media_prepared.input_hash,media_prepared.context_hash)!=(identity.input_hash,identity.context_hash):
+            raise ValueError("Prepared media identity required")
+        validate_media_output(validated,media_prepared)
     else:
         validated=StageOutput.model_validate(output)
     payload=validated.model_dump(mode="json")
+    if media_prepared is not None:
+        if identity.stage not in ("image","gif","video"):
+            raise ValueError("Unexpected media manifest")
+        payload["media_manifest"]=media_prepared.manifest()
     if (UUID(payload["comment_id"]),payload["content_version"],payload["stage"])!=(identity.comment_id,identity.content_version,identity.stage):
         raise ValueError("Mismatched result identity")
     outcome="succeeded" if payload["coverage"]=="complete" else "partial"
@@ -145,6 +159,10 @@ def commit_result(engine,identity,owner,output,*,cost_event_id):
             if prepared is None or (prepared.input_hash,prepared.context_hash)!=(identity.input_hash,identity.context_hash):
                 raise ValueError("Text context changed; result cannot become current")
             validate_against_input(validated,prepared)
+        if row["pool"] in ("image","gif","video"):
+            from .ai_media_contract import current_media_context
+            if current_media_context(db,row,lock=True,completion=True)!=identity.context_hash:
+                raise ValueError("Media source or context changed")
         if not db.execute(text("""SELECT EXISTS(SELECT 1 FROM ai_cost_events e
             JOIN ai_cost_reservations r ON r.id=e.reservation_id
             JOIN ai_price_catalog p ON p.id=r.price_id
@@ -184,6 +202,10 @@ def reuse_result(engine,identity,owner):
             prepared=load_text_input(db,row,lock=True)
             if prepared is None or (prepared.input_hash,prepared.context_hash)!=(identity.input_hash,identity.context_hash):
                 raise CacheMiss()
+        if row["pool"] in ("image","gif","video"):
+            from .ai_media_contract import current_media_context
+            if current_media_context(db,row,lock=True)!=identity.context_hash:
+                raise CacheMiss()
         existing=_existing(db,_params(row,identity))
         if existing is None or existing["outcome"]!="succeeded":
             raise CacheMiss()
@@ -200,7 +222,7 @@ def current_results(db,workspace,connection,post,job,comment):
     ws=db.get(Workspace,workspace)
     if ws is None or ws.status!="active" or not _authorized(db.get(SocialConnection,connection),workspace):
         return []
-    rows=db.execute(text("""SELECT a.stage,a.payload,a.outcome,l.reused,a.model_revision_id,a.created_at,a.input_hash,a.context_hash,cur.content_version
+    rows=db.execute(text("""SELECT a.stage,a.payload,a.outcome,l.reused,a.model_revision_id,a.created_at,a.input_hash,a.context_hash,cur.content_version,cur.owner_batch_id
         FROM analysis_run_current cur JOIN analysis_runs r ON r.job_id=cur.job_id
         JOIN social_comments c ON c.id=cur.comment_id AND c.current_version=cur.content_version
         JOIN ai_stage_result_links l ON l.batch_id=cur.owner_batch_id AND l.comment_id=cur.comment_id
@@ -216,5 +238,16 @@ def current_results(db,workspace,connection,post,job,comment):
         prepared=load_text_input(db,{"workspace_id":workspace,"connection_id":connection,"post_id":post,
                                      "comment_id":comment,"content_version":text_row["content_version"]})
         stale_text=prepared is None or (prepared.input_hash,prepared.context_hash)!=(text_row["input_hash"],text_row["context_hash"])
-    return [{k:v for k,v in row.items() if k not in ("input_hash","context_hash","content_version")}
-            for row in rows if not (stale_text and row["stage"] in ("text","fusion"))]
+    stale_media=set()
+    from .ai_media_contract import current_media_context
+    for row in rows:
+        if row["stage"] in ("image","gif","video"):
+            scope={"workspace_id":workspace,"connection_id":connection,"post_id":post,
+                "comment_id":comment,"content_version":row["content_version"],
+                "batch_id":row["owner_batch_id"],"pool":row["stage"]}
+            if current_media_context(db,scope,completion=True)!=row["context_hash"]:
+                stale_media.add(row["stage"])
+    return [{k:v for k,v in row.items() if k not in ("input_hash","context_hash","content_version","owner_batch_id")}
+            for row in rows if row["stage"] not in stale_media
+            and not (stale_text and row["stage"]=="text")
+            and not ((stale_text or stale_media) and row["stage"]=="fusion")]

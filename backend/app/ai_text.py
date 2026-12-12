@@ -86,7 +86,7 @@ def build_input(message,caption=None,parent_text=None,*,parent_expected=False,pa
         digest([NORMALIZER_VERSION,clipped,hint,signals,truncated]),
         digest([NORMALIZER_VERSION,digest(cap),digest(parent),parent_revision,context_truncated,parent_missing]))
 
-def load_text_input(db,row,*,lock=False):
+def load_text_input(db,row,*,lock=False,allow_empty=False):
     # Read the exact current version. Never trust a provider/parent ID outside
     # the authenticated connection + post, or include an author profile.
     source=db.execute(text("""SELECT v.snapshot,p.caption
@@ -100,7 +100,9 @@ def load_text_input(db,row,*,lock=False):
     snapshot=source["snapshot"]
     message=snapshot.get("text")
     if not isinstance(message,str) or not message.strip():
-        return None
+        if not allow_empty:
+            return None
+        message=""
     parent_id=snapshot.get("parent_provider_id")
     parent=None
     if parent_id:
