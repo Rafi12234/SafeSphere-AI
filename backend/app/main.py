@@ -88,3 +88,6 @@ app.include_router(reports_router)
 
 from .mcp_tools import router as mcp_router
 app.include_router(mcp_router)
+
+from .a5_api import router as a5_router
+app.include_router(a5_router)
