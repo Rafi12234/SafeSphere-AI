@@ -230,3 +230,5 @@ SS-037: opt-in redacted health sampler and alerts, bounded API process latency, 
 SS-038: isolated aggregate harness and explicit full 10M job, bounded scope/latency tests, redundant enqueue audit/reload optimization. No scale threshold changed. CI and full aggregate result pending.
 
 SS-039: opt-in auth throttling, bounded login input, modern privacy dependency review and owner UI; atomic revision expiry and active A4 actor check. No external legal or deletion signoff. CI pending.
+
+SS-041: exact-commit release evidence bundle consistency checks and optional read-only environment checks, distinct private/public required gates, no approval or deployment. Added private-object disposable restore and A5 actual ledger assertions. CI pending; actual release signoff external.

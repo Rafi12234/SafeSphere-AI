@@ -36,3 +36,5 @@ Current gate G3: keep verified database-first infrastructure and sequential batc
 Public information: [privacy](../privacy-policy.md), [terms](../terms-of-service.md), [data deletion](../data-deletion.md). Do not treat this engineering plan as legal terms.
 
 For server-only API keys, read [G3 activation and evaluation checklist](G3_ACTIVATION.md). No provider key alone constitutes approval or evidence of live readiness.
+
+G6 implementation and release preparation: [G6 activation checklist](G6_ACTIVATION.md). WhatsApp is deferred. CI and evidence bundle consistency do not approve production or public rollout.
