@@ -31,6 +31,8 @@
 
 ### Reading order for implementation
 
-Current gate G2: keep verified database-first infrastructure, implement webhooks, private media, outbox/queues, batch barrier and simple user workflow before real AI. In G3 one click launches A1/A2 as soon as each persisted page arrives; next historical page waits for terminal batch outcomes. Fresh events run in a bounded separate lane; A3 aggregates, A4 prepares reports with Policy RAG, A5 reviews via typed MCP tools. No repeated historical fetch on page visits; no million-comment browser payload; no unchecked complaint sending.
+Current gate G3: keep verified database-first infrastructure and sequential batch barriers. G2 external deployment/Meta/storage gates remain open; G3 model execution and unified launch remain partial. In G3 one click launches A1/A2 as soon as each persisted page arrives; next historical page waits for terminal batch outcomes. Fresh events run in a bounded separate lane; A3 aggregates, A4 prepares reports with Policy RAG, A5 reviews via typed MCP tools. No repeated historical fetch on page visits; no million-comment browser payload; no unchecked complaint sending.
 
 Public information: [privacy](../privacy-policy.md), [terms](../terms-of-service.md), [data deletion](../data-deletion.md). Do not treat this engineering plan as legal terms.
+
+For server-only API keys, read [G3 activation and evaluation checklist](G3_ACTIVATION.md). No provider key alone constitutes approval or evidence of live readiness.
