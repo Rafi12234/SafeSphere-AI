@@ -192,6 +192,8 @@ def commit_result(engine,identity,owner,output,*,cost_event_id,media_prepared=No
 
 def reuse_result(engine,identity,owner):
     """Only complete, identical contextual results are reusable."""
+    if identity.stage=="fusion":
+        raise ValueError("Fusion must use the deterministic component writer")
     class CacheMiss(Exception):
         pass
     written=False

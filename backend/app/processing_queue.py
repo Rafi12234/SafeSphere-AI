@@ -71,7 +71,7 @@ def dispatch_outbox(engine,*,limit=100,workspace_id=None):
     return count
 
 
-def claim_task(engine,pool,*,lease_seconds=LEASE_SECONDS,workspace_id=None,synthetic_only=False,real_only=False,job_id=None):
+def claim_task(engine,pool,*,lease_seconds=LEASE_SECONDS,workspace_id=None,synthetic_only=False,real_only=False,job_id=None,task_id=None):
     """Internal consumers only; separate pool claim and fenced lease recovery."""
     if pool not in POOLS or not 1<=lease_seconds<=600 or (synthetic_only and real_only) or ((real_only or job_id is not None) and pool=='route'):
         raise ValueError("Invalid processing pool or lease")
@@ -81,7 +81,7 @@ def claim_task(engine,pool,*,lease_seconds=LEASE_SECONDS,workspace_id=None,synth
         ident=db.execute(text("""SELECT t.id FROM processing_tasks t
             JOIN social_connections c ON c.id=t.connection_id AND c.workspace_id=t.workspace_id
             JOIN workspaces w ON w.id=t.workspace_id
-            WHERE t.pool=:pool AND (CAST(:workspace AS uuid) IS NULL OR t.workspace_id=CAST(:workspace AS uuid)) AND w.status='active' AND c.provider='facebook' AND NOT c.is_demo
+            WHERE t.pool=:pool AND (CAST(:task AS uuid) IS NULL OR t.id=CAST(:task AS uuid)) AND (CAST(:workspace AS uuid) IS NULL OR t.workspace_id=CAST(:workspace AS uuid)) AND w.status='active' AND c.provider='facebook' AND NOT c.is_demo
               AND c.status='connected' AND c.encrypted_token IS NOT NULL AND c.capabilities->>'selected'='true'
               AND 'pages_read_user_content'=ANY(c.granted_scopes)
               AND ((t.status IN ('pending','retry') AND t.available_at<=now()) OR (t.status='running' AND t.lease_until<now()))
@@ -94,7 +94,7 @@ def claim_task(engine,pool,*,lease_seconds=LEASE_SECONDS,workspace_id=None,synth
               AND (t.pool<>'fusion' OR NOT EXISTS(SELECT 1 FROM analysis_batch_stages s
                     WHERE s.batch_id=t.batch_id AND s.comment_id=t.comment_id AND s.content_version=t.content_version
                       AND s.stage<>'fusion' AND s.status NOT IN ('succeeded','reused','partial','failed','unavailable')))
-            """ + paid_guard + """ ORDER BY t.available_at,t.created_at,t.id LIMIT 1 FOR UPDATE OF t SKIP LOCKED"""),{"pool":pool,"workspace":workspace_id,"synthetic_only":synthetic_only,"real_only":real_only,"job":job_id}).scalar_one_or_none()
+            """ + paid_guard + """ ORDER BY t.available_at,t.created_at,t.id LIMIT 1 FOR UPDATE OF t SKIP LOCKED"""),{"pool":pool,"workspace":workspace_id,"synthetic_only":synthetic_only,"real_only":real_only,"job":job_id,"task":task_id}).scalar_one_or_none()
         if ident is None:
             return None
         now=datetime.now(timezone.utc)
