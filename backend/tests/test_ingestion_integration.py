@@ -637,6 +637,8 @@ def test_ss044_exact_version_capture_and_scoped_dedup(monkeypatch):
     from io import BytesIO
     from sqlalchemy import text
     from app.media_worker import process_one_media
+    from app.media_cleanup import process_asset
+    from app.media_storage import StorageError
     settings=get_settings().model_copy(update={"comment_ingestion_enabled":True,
         "media_storage_enabled":True,"media_s3_bucket":"private-ci","media_s3_access_key":"ci-access",
         "media_s3_secret_key":"ci-secret","media_s3_endpoint":"https://storage.invalid",
@@ -670,6 +672,10 @@ def test_ss044_exact_version_capture_and_scoped_dedup(monkeypatch):
             assert hashlib.sha256(value).hexdigest()==sha and len(value)==size
             self.objects.setdefault(key,value)
             assert self.objects[key]==value
+        def delete_verified(self,key,sha,size,mime):
+            if key in self.objects:
+                assert hashlib.sha256(self.objects[key]).hexdigest()==sha and len(self.objects[key])==size
+                del self.objects[key]
     for _ in range(4):
         assert process_one_media(engine,settings,storage_factory=MemoryStore,downloader=download)
     with Session(engine) as db:
@@ -716,12 +722,57 @@ def test_ss044_exact_version_capture_and_scoped_dedup(monkeypatch):
         db.get(SocialConnection,conn_id).retention_days=7
         db.commit()
     assert len(MemoryStore.objects)==3  # inventory performs no storage mutations
+    cleanup=settings.model_copy(update={"media_cleanup_enabled":True})
+    video_asset=assets["video/mp4"]
+    assert process_asset(engine,settings,workspace,conn_id,video_asset,storage_factory=MemoryStore)=="disabled"
+    assert process_asset(engine,cleanup,uuid4(),conn_id,video_asset,storage_factory=MemoryStore)=="blocked"
+    assert process_asset(engine,cleanup,workspace,conn_id,assets["image/jpeg"],storage_factory=MemoryStore)=="blocked"
+    assert process_asset(engine,cleanup,workspace,conn_id,assets["image/gif"],storage_factory=MemoryStore)=="blocked"
+    with Session(engine) as db:
+        old_key=db.execute(text("SELECT storage_key FROM media_assets WHERE id=:id"),{"id":video_asset}).scalar_one()
+        old_media=db.execute(text("SELECT id FROM comment_media WHERE asset_id=:id"),{"id":video_asset}).scalar_one()
+    class UnavailableStore(MemoryStore):
+        def delete_verified(self,*args):
+            raise StorageError("synthetic unavailable")
+    assert process_asset(engine,cleanup,workspace,conn_id,video_asset,storage_factory=UnavailableStore)=="retry"
+    assert old_key in MemoryStore.objects
+    assert client.get(f"/media/{old_media}/content").status_code==404
+    with Session(engine) as db:
+        state=db.execute(text("SELECT status,cleanup_error FROM media_assets WHERE id=:id"),{"id":video_asset}).one()
+        assert state.status=="retiring" and state.cleanup_error
+        assert db.execute(text("SELECT capture_status FROM comment_media WHERE id=:id"),{"id":old_media}).scalar_one()=="expired"
+        db.execute(text("UPDATE media_assets SET cleanup_due_at=now()-interval '1 second' WHERE id=:id"),{"id":video_asset})
+        db.commit()
+    assert process_asset(engine,cleanup,workspace,conn_id,video_asset,storage_factory=MemoryStore)=="retired"
+    assert old_key not in MemoryStore.objects
+    assert process_asset(engine,cleanup,workspace,conn_id,video_asset,storage_factory=MemoryStore)=="not_due"
+    # Same bytes on a different occurrence use a new immutable generation.
+    rows.append(record("six","video"))
+    assert client.post("/ingestion/jobs",json={"post_ids":[str(post_id)]},headers={"Origin":ORIGIN}).status_code==202
+    assert ingestion_worker.process_one_page(engine,settings)
+    assert process_one_media(engine,settings,storage_factory=MemoryStore,downloader=download)
+    with Session(engine) as db:
+        generations=db.execute(text("SELECT id,storage_key,status FROM media_assets WHERE connection_id=:c AND mime_type='video/mp4'"),
+                               {"c":conn_id}).mappings().all()
+        assert len(generations)==2
+        active=next(row for row in generations if row["status"]=="ready")
+        assert active["id"]!=video_asset and active["storage_key"]!=old_key
+        assert active["storage_key"] in MemoryStore.objects
+        # A delayed upload to the old generation is removed by tombstone reconciliation,
+        # without touching the new generation.
+        MemoryStore.objects[old_key]=payloads["video"][0]
+        db.execute(text("UPDATE media_assets SET cleanup_due_at=now()-interval '1 second' WHERE id=:id"),{"id":video_asset})
+        db.commit()
+    assert process_asset(engine,cleanup,workspace,conn_id,video_asset,storage_factory=MemoryStore)=="retired"
+    assert old_key not in MemoryStore.objects and active["storage_key"] in MemoryStore.objects
+    assert len(MemoryStore.objects)==3
+
 
     # Re-observation never creates a duplicate occurrence.
     assert client.post("/ingestion/jobs",json={"post_ids":[str(post_id)]},headers={"Origin":ORIGIN}).status_code==202
     assert ingestion_worker.process_one_page(engine,settings)
     with Session(engine) as db:
-        assert db.execute(text("SELECT count(*) FROM comment_media WHERE post_id=:p"),{"p":post_id}).scalar_one()==4
+        assert db.execute(text("SELECT count(*) FROM comment_media WHERE post_id=:p"),{"p":post_id}).scalar_one()==5
     assert client.delete("/facebook/connection",params={"connection_id":str(conn_id)},headers={"Origin":ORIGIN}).status_code==200
     assert not process_one_media(engine,settings,storage_factory=MemoryStore,downloader=download)
     client.close()
