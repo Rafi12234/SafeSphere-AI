@@ -53,14 +53,19 @@ class ConnectionUnavailable(Exception):
     """A permanently unusable/disconnected Page; no credentials in its message."""
 
 
-def _claim_job(engine, *, allow_analysis=False) -> tuple[UUID, str] | None:
+def _claim_job(engine, *, allow_analysis=False, real_only=False, workspace_id=None, job_id=None) -> tuple[UUID, str] | None:
+    if real_only and not (allow_analysis and workspace_id and job_id):
+        raise ValueError("Real history requires explicit workspace and job")
+    profile = 'real' if real_only else 'synthetic'
     now = datetime.now(timezone.utc)
     with Session(engine) as db:
         job = db.scalar(
             select(CommentIngestionJob)
             .where(
-                CommentIngestionJob.execution_kind.in_(("preparation", "analysis") if allow_analysis else ("preparation",)),
-                or_(CommentIngestionJob.execution_kind=="preparation", text("EXISTS(SELECT 1 FROM analysis_runs r WHERE r.job_id=comment_ingestion_jobs.id AND r.status='active' AND r.budget_approved)")),
+                CommentIngestionJob.execution_kind.in_(("analysis",) if real_only else ("preparation", "analysis") if allow_analysis else ("preparation",)),
+                (CommentIngestionJob.workspace_id==workspace_id) if workspace_id else True,
+                (CommentIngestionJob.id==job_id) if job_id else True,
+                or_(CommentIngestionJob.execution_kind=="preparation", text("EXISTS(SELECT 1 FROM analysis_runs r WHERE r.job_id=comment_ingestion_jobs.id AND r.status='active' AND r.budget_approved AND r.profile=:profile)").bindparams(profile=profile)),
                 or_(
                     and_(
                         CommentIngestionJob.status.in_(("pending", "retry")),
@@ -219,9 +224,11 @@ def _commit_page(engine, job_id: UUID, owner: str, page: dict, credential: str) 
         db.commit()
 
 
-def process_one_page(engine, settings: Settings, *, allow_analysis=False) -> bool:
+def process_one_page(engine, settings: Settings, *, allow_analysis=False, real_only=False, workspace_id=None, job_id=None) -> bool:
     """Process at most one Graph API page; True means a job was claimed."""
-    claim = _claim_job(engine,allow_analysis=allow_analysis)
+    if real_only and not settings.ai_real_runs_enabled:
+        return False
+    claim = _claim_job(engine,allow_analysis=allow_analysis,real_only=real_only,workspace_id=workspace_id,job_id=job_id)
     if claim is None:
         return False
     job_id, owner = claim

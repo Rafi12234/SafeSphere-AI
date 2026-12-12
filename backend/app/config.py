@@ -22,6 +22,7 @@ class Settings(BaseSettings):
     facebook_redirect_uri: str = "http://localhost:3000/api/facebook/callback"
     facebook_graph_version: str = "v27.0"
     facebook_token_encryption_key: str = ""
+    ai_real_runs_enabled: bool = False  # Explicit reviewed real run orchestration gate.
     ai_a2_enabled: bool = False
     ai_a2_data_transfer_approved: bool = False
     ai_a2_decoder_isolation_approved: bool = False  # Reviewed deployment, not automatic sandbox.
