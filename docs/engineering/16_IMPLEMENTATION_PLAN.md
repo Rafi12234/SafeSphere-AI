@@ -54,7 +54,7 @@
 | SS-014 M3 | CODED/TESTED #40 — multilingual text/evidence contract; actual inference and requeue integration pending | 012 | A1 multilingual taxonomy/preprocessing/context and output schema |
 | SS-015 M3 | PARTIAL — synthetic evaluation harness; real candidate evaluation and adjudication pending | 014 | Labeled evaluation corpus, benchmark candidate models, precision/recall/FPR, calibration, prompt injection |
 | SS-016 M3 | PARTIAL — gated online adapter; real evaluation, batch and live verification pending | 013–015 | Real A1 efficient model, microbatch/Batch adapter, live vs historical, idempotent per-comment result, escalation |
-| SS-019 M3/M2 | TODO | 044,046,012,013,015 | Real A2 image OCR+vision, GIF timed frames, video frames/audio/OCR/transcript and fusion; partial coverage, caching |
+| SS-019 M3/M2 | PARTIAL — private media input; extraction, OCR/ASR, vision and fusion pending | 044,046,012,013,015 | Real A2 image OCR+vision, GIF timed frames, video frames/audio/OCR/transcript and fusion; partial coverage, caching |
 | SS-017 M1/M3 | TODO | 013,016,019,050,051 | Integrate real one-click Start Analysis with sequential 100-record historical barrier and parallel modality pools; automatic bounded monitoring, budgets, latest-version fencing; no fictional results |
 | SS-018 M5 | TODO | 017,048,051 | Real one-click analysis/results UI, simple progress, Pause/Resume/Stop monitoring, current edited result, cost/coverage, separate demo |
 | SS-020 M3/M4 | TODO | 016,019 | A3 incremental scoped grouping, review state and evidence links, no name-only inference |
@@ -152,3 +152,8 @@ SS-013 #39 merged e2b46a10ff6156d6ee43eb5cc2a644982fbf594b; CI 48960207840 (129 
 Implemented fixed OpenAI Responses transport, strict schema, exact evidence validation, immutable approved model/policy/price/evaluation artifact, scoped owner transfer approval, disabled-by-default settings, pre-call budget reservation and dispatch latch, non-overlapping actual token accounting, and fail-closed ambiguous reconciliation. Mock transport only; no model selected, no external calls or prices seeded. `store=false` is not proof of zero provider retention. Actual evaluation, independent review, privacy/provider approval, model-specific live verification, microbatch allocation and provider Batch execution remain pending. SS-015 offline harness merged in PR #41 (CI and scale success); it does not establish model accuracy or promotion.
 
 Provider contract references: https://developers.openai.com/api/reference/resources/responses/methods/create ; https://developers.openai.com/api/docs/guides/structured-outputs ; https://developers.openai.com/api/docs/guides/your-data .
+
+
+SS-019 partial foundation: lease-fenced real-profile exact-version private media source lookup; ownership and retention checks, immutable generation key and MIME/size validation, complete streamed SHA-256 verification into a bounded private temporary file, source recheck after I/O. Offline corruption/scope tests and isolated S3 preparation/expiry smoke. No decoder, OCR, ASR, frame sampling, media result writer, fusion or provider calls yet; these require approved isolated decoders and evaluated providers. No activation or production schema changes.
+
+SS-016 #42 merged at 4726dccf6e6b2b6574cdbd6c88c495630c61d23c; CI 48961697762 (136 backend), storage 48961697793 and scale 48961697877 passed. SS-019 initial draft CI 48962145388 and storage 48962145347 passed before integration with #42; rerun required.
