@@ -14,7 +14,7 @@ from sqlalchemy.exc import SQLAlchemyError
 from starlette.concurrency import run_in_threadpool
 from .config import get_settings
 from .db import get_db
-from .facebook import _workspace_context, _audit
+from .facebook import _workspace_context, _audit, _require_origin
 from .models import SocialConnection, SocialPost, Workspace
 
 router = APIRouter(tags=["meta-webhooks"])
@@ -139,6 +139,7 @@ class SubscriptionInput(BaseModel):
 
 @router.put("/webhooks/posts/{post_id}/subscription")
 def configure_post(post_id: UUID,payload: SubscriptionInput,request: Request,db: SessionDep):
+    _require_origin(request,get_settings())
     user,workspace=_workspace_context(request,db,manage=True)
     db.scalar(select(Workspace).where(Workspace.id==workspace).with_for_update())
     post=db.scalar(select(SocialPost).where(SocialPost.id==post_id,SocialPost.workspace_id==workspace,SocialPost.is_demo.is_(False)))
@@ -158,3 +159,56 @@ def configure_post(post_id: UUID,payload: SubscriptionInput,request: Request,db:
     _audit(db,workspace,user,"facebook.webhook_local_subscription_changed",post.connection_id)
     db.commit()
     return {"enabled":payload.enabled,"provider_subscription_verified":False}
+
+def _operator_scope(db,workspace,post_id,*,lock=False):
+    if lock:
+        ws=db.scalar(select(Workspace).where(Workspace.id==workspace).with_for_update())
+    else:
+        ws=db.get(Workspace,workspace)
+    post=db.scalar(select(SocialPost).where(SocialPost.id==post_id,
+        SocialPost.workspace_id==workspace,SocialPost.is_demo.is_(False)))
+    connection=db.get(SocialConnection,post.connection_id) if post else None
+    if (ws is None or ws.status!="active" or post is None or not allowed(connection)
+            or connection.workspace_id!=workspace):
+        raise HTTPException(404,"Post unavailable")
+    return {"w":workspace,"c":connection.id,"p":post.id}
+
+
+@router.get("/webhooks/posts/{post_id}/events")
+def list_events(post_id: UUID,request: Request,db: SessionDep,
+                limit: int=Query(default=25,ge=1,le=100)):
+    _,workspace=_workspace_context(request,db,manage=True)
+    scope=_operator_scope(db,workspace,post_id)
+    rows=db.execute(text("""SELECT id,verb,status,attempts,received_at,finished_at,last_error
+        FROM webhook_events WHERE workspace_id=:w AND connection_id=:c AND post_id=:p
+        ORDER BY received_at DESC,id DESC LIMIT :limit"""),{**scope,"limit":limit}).mappings().all()
+    return {"events":[dict(row) for row in rows]}
+
+
+@router.post("/webhooks/posts/{post_id}/events/{event_id}/replay",status_code=202)
+def replay_event(post_id: UUID,event_id: UUID,request: Request,db: SessionDep):
+    settings=get_settings()
+    _require_origin(request,settings)
+    user,workspace=_workspace_context(request,db,manage=True)
+    scope=_operator_scope(db,workspace,post_id,lock=True)
+    if not (configured(settings) and settings.meta_gateway_enabled and settings.comment_ingestion_enabled):
+        raise HTTPException(409,"Webhook processing disabled")
+    enabled=db.execute(text("""SELECT enabled FROM post_webhook_subscriptions
+        WHERE workspace_id=:w AND connection_id=:c AND post_id=:p"""),scope).scalar_one_or_none()
+    if not enabled:
+        raise HTTPException(409,"Local webhook subscription disabled")
+    params={**scope,"id":event_id}
+    row=db.execute(text("""SELECT status FROM webhook_events
+        WHERE id=:id AND workspace_id=:w AND connection_id=:c AND post_id=:p FOR UPDATE"""),params).scalar_one_or_none()
+    if row is None:
+        raise HTTPException(404,"Event unavailable")
+    if row not in ("review","failed"):
+        raise HTTPException(409,"Only review or failed events can be replayed")
+    # Reuse the signed inbox identity; the worker hydrates current Graph state.
+    # No raw payload, provider write, forced deletion or bypass of run fences.
+    db.execute(text("""UPDATE webhook_events SET status='pending',attempts=0,last_error=NULL,
+        available_at=now(),finished_at=NULL,lease_owner=NULL,lease_until=NULL
+        WHERE id=:id AND workspace_id=:w AND connection_id=:c AND post_id=:p"""),params)
+    _audit(db,workspace,user,"facebook.webhook_event_replay_queued",scope["c"])
+    db.commit()
+    return {"id":str(event_id),"status":"pending"}
