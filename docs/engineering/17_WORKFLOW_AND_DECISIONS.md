@@ -135,3 +135,10 @@ SS-019 private input #43 merged c59c6aa930f2a78132a60edf7951d95e33f8805d; refres
 
 
 SS-015 candidate evaluation CLI: no-network plan by default, fixed synthetic seed only, server env key, explicit execution and current reviewed per-token price snapshot, conservative complete-split direct spend cap, fsync journal before each request, actual token usage and bounded output, stop on ambiguous submission or exceeded estimate, no automatic resume/retry or model promotion. Mock-transport tests only; real model comparison and adjudication remain pending. CI pending.
+
+
+SS-019 offline decoder foundation: full verified current-version asset bytes, Linux subprocess with scrubbed environment, rlimits, bounded temporary files/frames, Pillow 13.0.0 still/GIF compositing and timing, FFprobe/FFmpeg bounded visual sampling plus mono PCM audio extraction. Video always reports partial coverage and nominal sampling offsets, not exact PTS evidence; no OCR, ASR, vision inference, persisted derivatives or fusion yet. Tests use generated local PNG/GIF/MP4. Separate non-networked decoder deployment and security review still required; subprocess is not an OS sandbox. CI pending.
+
+SS-017/016 env/worker #44 merged 8c7eac6c3b6aebe20dca79b670b1f7508d1300d7; CI 48964373013 (148 backend, 8 frontend), storage 48964372995 passed. No live calls; independent review quota unavailable.
+
+SS-015 #46 merged 37e440ea6121252076eecb440d9a46d2cf1e2b82; CI 48965010935 (151 backend, 8 frontend) and scale 48965011045 passed. No real candidate scores or calls. Decoder #45 head 9a7b7df: CI 48964827843 (151 backend, 8 frontend), storage 48964827801 passed; scale 48964827860 attempt 1 failed one enqueue p95 at 500K (593.813 ms > 500 ms). At 1M enqueue p95 145.226 ms, all timeline plans used expected indexes; cause not established. Same-SHA rerun requested; unchanged acceptance targets and integration rerun required.
