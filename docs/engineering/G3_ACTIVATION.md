@@ -57,3 +57,6 @@ The same OpenAI environment key is used by the A2 visual adapter. Leave `AI_A2_E
 
 ### Real launch and scheduler
 After reviewed deployment, configure `AI_DEFAULT_TEXT_MODEL_REVISION`, `AI_DEFAULT_IMAGE_MODEL_REVISION`, `AI_DEFAULT_GIF_MODEL_REVISION`, `AI_DEFAULT_VIDEO_MODEL_REVISION` to approved registry UUIDs and explicitly enable `AI_REAL_SCHEDULER_ENABLED` and `AI_PUBLIC_LAUNCH_ENABLED`. Run separate `python -m app.real_scheduler --pool history` (fresh/text/image/gif/video/fusion) processes plus the existing private capture worker. Launch only through approved owner budget action. `--once` processes at most 25 scoped runs. No paid calls in CI or automatic deployment.
+
+### A3 incident review
+After applying reviewed 0022, enable `AI_INCIDENTS_ENABLED=true` and run `python -m app.ai_incidents` in a separate bounded worker (or `--once`). Projection is asynchronous; current evidence is revalidated on read. No additional provider charge and no automatic action or legal conclusion.

@@ -230,7 +230,7 @@ def current_results(db,workspace,connection,post,job,comment):
     ws=db.get(Workspace,workspace)
     if ws is None or ws.status!="active" or not _authorized(db.get(SocialConnection,connection),workspace):
         return []
-    rows=db.execute(text("""SELECT a.stage,a.payload,a.outcome,l.reused,a.model_revision_id,a.created_at,a.input_hash,a.context_hash,cur.content_version,cur.owner_batch_id
+    rows=db.execute(text("""SELECT a.id AS result_id,a.stage,a.payload,a.outcome,l.reused,a.model_revision_id,a.created_at,a.input_hash,a.context_hash,cur.content_version,cur.owner_batch_id
         FROM analysis_run_current cur JOIN analysis_runs r ON r.job_id=cur.job_id
         JOIN social_comments c ON c.id=cur.comment_id AND c.current_version=cur.content_version
         JOIN ai_stage_result_links l ON l.batch_id=cur.owner_batch_id AND l.comment_id=cur.comment_id
