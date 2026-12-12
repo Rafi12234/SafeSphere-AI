@@ -85,3 +85,6 @@ app.include_router(policy_router)
 
 from .reports_api import router as reports_router
 app.include_router(reports_router)
+
+from .mcp_tools import router as mcp_router
+app.include_router(mcp_router)
