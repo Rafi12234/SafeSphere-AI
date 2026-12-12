@@ -169,8 +169,10 @@ def main():
     args=parser.parse_args()
     if not get_settings().ai_incidents_enabled:
         raise SystemExit("A3 incident worker disabled")
+    from .ops import heartbeat
     while True:
         worked=process_one(get_engine())
+        heartbeat(get_engine(),get_settings(),'a3')
         if args.once:
             return
         if not worked:

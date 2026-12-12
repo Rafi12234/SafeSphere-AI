@@ -199,8 +199,10 @@ def main():
     p=argparse.ArgumentParser(description=__doc__);p.add_argument("--once",action="store_true");args=p.parse_args()
     s=get_settings()
     if not s.ai_copilot_enabled or not s.ai_mcp_enabled:raise SystemExit("A5 disabled")
+    from .ops import heartbeat
     while True:
         outcome=process_one(get_engine(),s)
+        heartbeat(get_engine(),s,'a5',error=outcome=='failed')
         if args.once:print(outcome);return
         if outcome=="idle":time.sleep(2)
 if __name__=="__main__":main()

@@ -22,6 +22,10 @@ class Settings(BaseSettings):
     facebook_redirect_uri: str = "http://localhost:3000/api/facebook/callback"
     facebook_graph_version: str = "v27.0"
     facebook_token_encryption_key: str = ""
+    ops_enabled: bool = False
+    ops_metrics_token: str = Field(default="",repr=False,exclude=True)
+    ops_queue_alert_seconds: int = Field(default=600,ge=60,le=86400)
+    ops_heartbeat_stale_seconds: int = Field(default=900,ge=60,le=86400)
     billing_enabled: bool = False
     ai_delivery_enabled: bool = False
     ai_revisions_enabled: bool = False
