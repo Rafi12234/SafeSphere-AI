@@ -8,7 +8,7 @@ import pytest
 from sqlalchemy import text
 from sqlalchemy.orm import Session
 from cryptography.fernet import Fernet
-from app import ai_incidents,incidents_api
+from app import ai_incidents,incidents_api,evidence_api
 from app.ai_results import digest,commit_result
 from app.ai_text import prepare_text_stage
 from app.ai_costs import reserve_call,mark_submitted,settle_usage
@@ -35,11 +35,14 @@ def test_group_scope_unknown_and_week():
 def test_incident_groups_current_receipts_and_review(monkeypatch):
     url=urlsplit(os.environ["DATABASE_URL"])
     assert url.hostname in ("localhost","127.0.0.1") and url.username=="safesphere_ci"
-    settings=get_settings().model_copy(update={"facebook_token_encryption_key":Fernet.generate_key().decode(),"ai_incidents_enabled":True})
+    settings=get_settings().model_copy(update={"facebook_token_encryption_key":Fernet.generate_key().decode(),"ai_incidents_enabled":True,"ai_evidence_enabled":True})
     monkeypatch.setattr(incidents_api,"get_settings",lambda:settings)
+    monkeypatch.setattr(evidence_api,"get_settings",lambda:settings)
     client,w=account();other,ow=account()
     c,p=fixture_page(w,settings);p2=uuid4()
     engine=get_engine();now=datetime.now(timezone.utc)
+    with Session(engine) as db:
+        db.execute(text("UPDATE social_connections SET retention_days=7 WHERE id=:c"),{"c":c});db.commit()
     try:
         with Session(engine) as db:
             db.add(SocialPost(id=p2,workspace_id=w,connection_id=c,provider_post_id="fixture-second-"+uuid4().hex,is_demo=False))
@@ -101,6 +104,16 @@ def test_incident_groups_current_receipts_and_review(monkeypatch):
         confirmed=client.post(f"/incidents/{g}/review",json={"expected_version":reviewed.json()["review_version"],
             "state":"confirmed","reason":"Human fixture review"},headers={"Origin":ORIGIN})
         assert confirmed.status_code==200
+        request={"request_id":str(uuid4()),"group_id":g,"expected_version":confirmed.json()["review_version"],
+            "title":"Selected synthetic evidence","items":[{k:e[k] for k in ("comment_id","content_version","result_id")} for e in detail["evidence"]]}
+        created=client.post("/evidence-cases",json=request,headers={"Origin":ORIGIN})
+        assert created.status_code==200,created.text
+        case=created.json()["id"]
+        assert client.post("/evidence-cases",json=request,headers={"Origin":ORIGIN}).json()["id"]==case
+        assert other.get("/evidence-cases/"+case).status_code==404
+        snapshot=client.get("/evidence-cases/"+case).json()
+        assert len(snapshot["items"])==2
+        assert all(i["sha256"]==digest(i["manifest"]) for i in snapshot["items"])
         # Duplicate queue delivery is idempotent; source edit invalidates the current evidence.
         comment=UUID(detail["evidence"][0]["comment_id"])
         with Session(engine) as db:
@@ -118,5 +131,8 @@ def test_incident_groups_current_receipts_and_review(monkeypatch):
         assert ai_incidents.process_one(engine,workspace_id=w)
         after=client.get(f"/incidents/{g}").json()["group"]
         assert after["current_count"]==1 and after["review_state"]=="reopened"
+        saved=client.get("/evidence-cases/"+case).json()["items"]
+        assert any(not i["source_current"] for i in saved)
+        assert [i["sha256"] for i in saved]==[i["sha256"] for i in snapshot["items"]]
     finally:
         client.close();other.close()
