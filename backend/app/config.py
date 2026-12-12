@@ -1,6 +1,7 @@
 from functools import lru_cache
 from pathlib import Path
 
+from pydantic import AliasChoices, Field
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 _ENV_FILE = Path(__file__).resolve().parent.parent / ".env"
@@ -23,7 +24,8 @@ class Settings(BaseSettings):
     facebook_token_encryption_key: str = ""
     ai_a1_enabled: bool = False  # Separate explicit evaluation/activation gate.
     ai_a1_data_transfer_approved: bool = False  # Also requires scoped owner approval.
-    ai_openai_api_key: str = ""
+    ai_openai_api_key: str = Field(default="", repr=False, exclude=True,
+        validation_alias=AliasChoices("AI_OPENAI_API_KEY", "OPENAI_API_KEY"))
     outbox_dispatch_enabled: bool = False  # Metadata-only dispatcher, never AI activation.
     media_storage_enabled: bool = False
     media_cleanup_enabled: bool = False  # Explicit reviewed operator cleanup only.
@@ -44,7 +46,7 @@ class Settings(BaseSettings):
     facebook_mock: bool = False  # Enables a separately labeled fixture-only connection.
     comment_ingestion_enabled: bool = False  # Must be explicitly enabled after DB migration/privacy updates.
 
-    model_config = SettingsConfigDict(env_file=(".env", _ENV_FILE), extra="ignore")
+    model_config = SettingsConfigDict(env_file=(".env", _ENV_FILE), extra="ignore", populate_by_name=True)
 
 
 @lru_cache
