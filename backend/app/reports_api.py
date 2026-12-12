@@ -10,7 +10,7 @@ from sqlalchemy.orm import Session
 from .db import get_db
 from .config import get_settings
 from .incidents_api import scope
-from . import evidence,a4_reports
+from . import evidence,a4_reports,a4_provider
 from .ai_results import digest
 from .media_storage import PrivateStorage,StorageError
 router=APIRouter(prefix="/evidence-cases",tags=["reports"])
@@ -53,7 +53,7 @@ def reports(case_id:UUID,request:Request,db:SessionDep,before:int|None=Query(Non
         AND (CAST(:before AS integer) IS NULL OR version_number<:before) ORDER BY version_number DESC LIMIT :limit"""),p).mappings().all()
     jobs=db.execute(text("""SELECT id,status,mode,error_code,report_id,created_at FROM a4_report_jobs
         WHERE case_id=:case AND workspace_id=:w AND connection_id=:c ORDER BY created_at DESC,id LIMIT 25"""),p).mappings().all()
-    return {"a4_available":bool(settings.ai_a4_enabled and settings.ai_a4_data_transfer_approved and settings.ai_a4_model_revision),"versions":[dict(r) for r in versions[:limit]],"jobs":[dict(j) for j in jobs],"next_before":versions[limit-1]["version_number"] if len(versions)>limit else None}
+    return {"a4_available":bool(a4_provider.approval(db,w,c,settings)),"versions":[dict(r) for r in versions[:limit]],"jobs":[dict(j) for j in jobs],"next_before":versions[limit-1]["version_number"] if len(versions)>limit else None}
 
 def report_record(db,w,c,case,ident):
     row=db.execute(text("""SELECT * FROM report_versions WHERE id=:id AND case_id=:case AND workspace_id=:w AND connection_id=:c"""),

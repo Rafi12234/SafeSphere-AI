@@ -69,7 +69,7 @@
 | SS-023 M4 | CODED/TESTED #62 — official register; domain approval pending | policy research may parallel G1 | Approved Bangladesh official primary source register, effective dates and rights |
 | SS-024 M4/M1 | CODED/TESTED #63 — exact-span FTS and pgvector retrieval; live corpus pending | 023 | Parser/chunks/FTS+pgvector, versioned index, hybrid retrieval |
 | SS-025 M4/M3 | CODED/TESTED #64 — exact citation verification and abstention; legal quality review pending | 024 | Citation verification, freshness and abstention, adversarial eval |
-| SS-026 M4 | CODED — report jobs, A4 metering and private PDF; CI pending | 022,025 | A4 report writer, versioned Bengali-capable PDF, manifest/hash, source citations |
+| SS-026 M4 | CODED/TESTED #65 — report jobs, A4 metering and private PDF | 022,025 | A4 report writer, versioned Bengali-capable PDF, manifest/hash, source citations |
 | SS-027 M5 | CODED — case selection, report UI and exact-version review; CI pending | 022,026 | Cases UI, evidence preview, PDF download, report comparison/review |
 
 ## G5 — MCP, A5, notifications and approved delivery
@@ -238,3 +238,5 @@ SS-026: durable local and optional actual paid A4 report jobs, exact selected ev
 SS-026 tests include actual Bengali PDF font embedding and extraction, immutable bytes and versions, scoped download and anonymous S3 denial, real A4 request adapter with mock HTTP and exact shared workspace charge; no actual paid calls. Expired submission latches become explicit ambiguous holds; active case job unique, no concurrent version race. Policy reduction clamps effective snapshot retention. CI pending.
 
 SS-027: Cases screen selects exact current incident evidence, opens scoped immutable case, previews retained snapshot media through full-hash verified private streaming, prepares local/approved A4 draft with user note/date/public legal terms, job progress, report version preview/comparison/download and exact hash-bound internal review. New version supersedes earlier review; no external delivery. UI permission and selection tests, optimistic review and cross-tenant tests. CI pending.
+
+SS-026 #65 merged at 54a11dc983eb8baf6b3b05f552f5d2d0fb06e589; standard CI 48990334759, storage 48990334765 and scale 48990334779 passed. SS-027 follow-up: paid mode appears only for an actual currently approved provider route (including a configured key), not flags alone; stale evidence selections and closed cases cannot be submitted, current jobs can be refreshed, and exact selected snapshot contents are visible in version comparison. CI pending.
