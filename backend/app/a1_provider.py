@@ -155,7 +155,7 @@ def _unique_json(pairs):
         result[key]=value
     return result
 
-def decode_output(response,identity,prepared):
+def structured_output(response):
     if response.get("status")!="completed":
         raise ValueError("Incomplete provider response")
     messages=[]
@@ -170,8 +170,10 @@ def decode_output(response,identity,prepared):
             messages.append(content["text"])
     if len(messages)!=1 or len(messages[0].encode())>32768:
         raise ValueError("Expected one bounded structured output")
-    raw=json.loads(messages[0],object_pairs_hook=_unique_json)
-    validated=TextStageOutput.model_validate(raw)
+    return json.loads(messages[0],object_pairs_hook=_unique_json)
+
+def decode_output(response,identity,prepared):
+    validated=TextStageOutput.model_validate(structured_output(response))
     if validated.comment_id!=str(identity.comment_id) or validated.content_version!=identity.content_version:
         raise ValueError("Mismatched provider result identity")
     return validate_against_input(validated,prepared).model_dump(mode="json")

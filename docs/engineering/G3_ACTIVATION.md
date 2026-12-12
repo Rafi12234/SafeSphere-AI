@@ -42,3 +42,7 @@ python -m benchmarks.a1_live_eval --config benchmarks/a1_evaluation_config.local
 ```
 
 This is a no-network plan. After reviewing the worst-case cost, explicitly opt into the paid synthetic evaluation with `--execute --run-name candidate-dev-01`. Use a new run name for every intentional run; no automatic retry/resume on ambiguity. Only the authored seed is sent. Local journal records dispatch, actual usage, validated predictions and any ambiguous reservation; output is ignored by Git. This is not representative model approval: independent adjudication, larger held-out corpus, approved thresholds and actual model comparison are still required. Do not rerun an ambiguous request without reconciling its provider usage.
+
+## A2 visual adapter (partial)
+
+The same OpenAI environment key is used by the A2 visual adapter. Leave `AI_A2_ENABLED`, `AI_A2_DATA_TRANSFER_APPROVED`, and `AI_A2_DECODER_ISOLATION_APPROVED` false until the reviewed media transfer, secure decoder deployment and model-specific visual evaluation/price and per-frame token bounds are approved. A key alone does not enable media analysis. A2 supports bounded image/frame requests, not native audio or video; independent OCR/ASR, fusion and worker activation remain incomplete. Never copy CI fixture approvals into production.
