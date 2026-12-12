@@ -55,7 +55,7 @@
 | SS-015 M3 | PARTIAL — synthetic evaluation harness; real candidate evaluation and adjudication pending | 014 | Labeled evaluation corpus, benchmark candidate models, precision/recall/FPR, calibration, prompt injection |
 | SS-016 M3 | PARTIAL — gated online adapter; real evaluation, batch and live verification pending | 013–015 | Real A1 efficient model, microbatch/Batch adapter, live vs historical, idempotent per-comment result, escalation |
 | SS-019 M3/M2 | PARTIAL — private input and bounded decoding; OCR/ASR, vision and fusion pending | 044,046,012,013,015 | Real A2 image OCR+vision, GIF timed frames, video frames/audio/OCR/transcript and fusion; partial coverage, caching |
-| SS-017 M1/M3 | TODO | 013,016,019,050,051 | Integrate real one-click Start Analysis with sequential 100-record historical barrier and parallel modality pools; automatic bounded monitoring, budgets, latest-version fencing; no fictional results |
+| SS-017 M1/M3 | PARTIAL — scoped A1 consumer; unified launch, A2, monitoring pending | 013,016,019,050,051 | Integrate real one-click Start Analysis with sequential 100-record historical barrier and parallel modality pools; automatic bounded monitoring, budgets, latest-version fencing; no fictional results |
 | SS-018 M5 | TODO | 017,048,051 | Real one-click analysis/results UI, simple progress, Pause/Resume/Stop monitoring, current edited result, cost/coverage, separate demo |
 | SS-020 M3/M4 | TODO | 016,019 | A3 incremental scoped grouping, review state and evidence links, no name-only inference |
 | SS-021 M5 | TODO | 018,020 | Real finding/incident/media review UI, corrections and safe disclosure |
@@ -159,4 +159,11 @@ SS-019 partial foundation: lease-fenced real-profile exact-version private media
 SS-016 #42 merged at 4726dccf6e6b2b6574cdbd6c88c495630c61d23c; CI 48961697762 (136 backend), storage 48961697793 and scale 48961697877 passed. SS-019 initial draft CI 48962145388 and storage 48962145347 passed before integration with #42; rerun required.
 
 
+SS-017/016 environment and scoped A1 execution: server-only AI_OPENAI_API_KEY (OPENAI_API_KEY alias when absent), key excluded from settings representation/serialization, placeholder and whitespace rejection; read-only `python -m app.a1_worker --check` does not validate remote credential or spend. Explicit workspace/job consumer of approved existing real runs; model/price/owner-transfer/budget checked before claim and dispatch, no model calls when disabled; terminal results reconcile the batch. Unresolved or already-paid attempts with missing results cannot be reclaimed for another paid call; operator reconciliation required. No public run launch, automatic global worker deployment, microbatch/Batch or A2 inference. Mock-only tests and CI pending. See G3_ACTIVATION.md.
+
+SS-019 private input #43 merged c59c6aa930f2a78132a60edf7951d95e33f8805d; refreshed CI 48963934507 and private storage 48963934488 passed; A2 decoder/model execution remains pending.
+
+
 SS-019 offline decoder foundation: full verified current-version asset bytes, Linux subprocess with scrubbed environment, rlimits, bounded temporary files/frames, Pillow 13.0.0 still/GIF compositing and timing, FFprobe/FFmpeg bounded visual sampling plus mono PCM audio extraction. Video always reports partial coverage and nominal sampling offsets, not exact PTS evidence; no OCR, ASR, vision inference, persisted derivatives or fusion yet. Tests use generated local PNG/GIF/MP4. Separate non-networked decoder deployment and security review still required; subprocess is not an OS sandbox. CI pending.
+
+SS-017/016 env/worker #44 merged 8c7eac6c3b6aebe20dca79b670b1f7508d1300d7; CI 48964373013 (148 backend, 8 frontend), storage 48964372995 passed. No live calls; independent review quota unavailable.
