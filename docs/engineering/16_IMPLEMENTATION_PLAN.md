@@ -65,7 +65,7 @@
 
 | Task / DRI | Status | Depends | Deliverable and exit |
 |---|---|---|---|
-| SS-022 M4/M1 | TODO | 020,044 | Real cases, selected snapshots, hashes/provenance, custody and retention |
+| SS-022 M4/M1 | CODED — scoped immutable evidence snapshots; CI pending | 020,044 | Real cases, selected snapshots, hashes/provenance, custody and retention |
 | SS-023 M4 | TODO | policy research may parallel G1 | Approved Bangladesh official primary source register, effective dates and rights |
 | SS-024 M4/M1 | TODO | 023 | Parser/chunks/FTS+pgvector, versioned index, hybrid retrieval |
 | SS-025 M4/M3 | TODO | 024 | Citation verification, freshness and abstention, adversarial eval |
@@ -224,3 +224,5 @@ SS-016 escalation integration covers two actual mock provider model identities a
 SS-015: blind export, two reviewer attestations and independent conflict adjudication tied to exact seed hash; comparison with explicit thresholds and no automatic promotion. Text candidate runner accepts verified reviewed bundle; visual diagnostic generates local image/GIF/video, uses same decoder/adapter, records actual response usage and fails closed on ambiguity. Synthetic fixtures only, independent human judgments and approved real candidate scores still pending. #58 merged 110f68f74e9b246609a2851bc4a50a9106c6cc37; all three checks passed.
 
 SS-049 integrated benchmark: disposable PostgreSQL/S3, 2 sequential 100-member historical pages, 1 fresh event, concurrent modality pools with actual adapters and generated media, fusion barrier, exact synthetic usage/cost receipts and incomplete sampled-video reporting. CI pending; real provider latency, quality and pricing not inferred.
+
+SS-022: extend authoritative evidence cases/items with exact incident, comment-version and result scope; selected immutable manifests, sanitized original links, scoped author/context, retained binary descriptor/hash, idempotent case request, bounded reads and custody audit. Expired data hidden and requires privacy operator disposal; no retention extension or external submission. Actual binary preview and report review follow G4. CI pending.
