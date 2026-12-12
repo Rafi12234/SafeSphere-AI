@@ -1,6 +1,6 @@
 # SafeSphere AI — Coding agent instructions
 
-Read [engineering handbook](docs/engineering/README.md), [current state](docs/engineering/02_CURRENT_STATE.md), [implementation plan](docs/engineering/16_IMPLEMENTATION_PLAN.md) and subsystem docs before changes. Actual source and verified runtime override stale status. Current implementation gate: G5 (Telegram only; WhatsApp deferred); G2/G3 external activation gates remain open; read [unified batch workflow](docs/engineering/18_UNIFIED_BATCH_WORKFLOW.md) before any sync, UI or AI changes. Do not pretend planned features work.
+Read [engineering handbook](docs/engineering/README.md), [current state](docs/engineering/02_CURRENT_STATE.md), [implementation plan](docs/engineering/16_IMPLEMENTATION_PLAN.md) and subsystem docs before changes. Actual source and verified runtime override stale status. Current implementation gate: G6 (Telegram only; WhatsApp deferred); G2/G3 external activation gates remain open; read [unified batch workflow](docs/engineering/18_UNIFIED_BATCH_WORKFLOW.md) before any sync, UI or AI changes. Do not pretend planned features work.
 
 - Authorized team Page prototype only; no arbitrary Page/profile collection or bypass. Names/IDs limited to Meta access; never infer missing identity or cross-tenant links.
 - Every nested ID, worker job, object and MCP tool must validate workspace/connection/post scope. Demo scans are fictional and separate.
