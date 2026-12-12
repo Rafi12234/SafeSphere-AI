@@ -4,6 +4,9 @@ from contextlib import contextmanager
 import hashlib
 from io import BytesIO
 import os
+import socket
+import threading
+import time
 from urllib.parse import urlsplit
 
 from cryptography.fernet import Fernet
@@ -24,6 +27,62 @@ pytestmark = pytest.mark.skipif(
     os.getenv("SAFESPHERE_RUN_S3_TESTS") != "1",
     reason="Requires isolated PostgreSQL and local S3-compatible storage",
 )
+
+@contextmanager
+def live_test_server():
+    # Bind an ephemeral loopback port before starting Uvicorn; no public listener.
+    import uvicorn
+    from app.main import app
+    with socket.socket() as listener:
+        listener.bind(("127.0.0.1", 0))
+        listener.listen()
+        server = uvicorn.Server(uvicorn.Config(app, log_level="warning", lifespan="off"))
+        thread = threading.Thread(target=server.run, kwargs={"sockets": [listener]}, daemon=True)
+        port = listener.getsockname()[1]
+        thread.start()
+        try:
+            deadline = time.monotonic() + 10
+            while not server.started and thread.is_alive() and time.monotonic() < deadline:
+                time.sleep(0.05)
+            assert server.started, "Disposable HTTP server did not start"
+            yield f"http://127.0.0.1:{port}"
+        finally:
+            server.should_exit = True
+            thread.join(timeout=10)
+            assert not thread.is_alive(), "Disposable HTTP server did not stop"
+
+
+def browser_playback(client, outsider, rows):
+    from playwright.sync_api import sync_playwright
+    with live_test_server() as origin, sync_playwright() as playwright:
+        browser = playwright.chromium.launch()
+        try:
+            def session(http_client):
+                context = browser.new_context()
+                context.add_cookies([{"name": cookie.name, "value": cookie.value, "url": origin}
+                                     for cookie in http_client.cookies.jar])
+                return context
+            with session(client) as context:
+                page = context.new_page()
+                page.goto(origin + "/openapi.json")
+                media = {r["media_type"]: f"/media/{r['id']}/content" for r in rows}
+                # Real Chromium decoders fetch actual authenticated HTTP/S3 bytes.
+                # This is browser transport/decoding smoke, not the Next.js UI.
+                page.set_content(f'<img id="image" src="{media["image"]}">'
+                                 f'<img id="gif" src="{media["gif"]}">'
+                                 f'<video id="video" src="{media["video"]}" muted preload="auto"></video>')
+                page.wait_for_function("['image','gif'].every(id => {const el=document.getElementById(id);return el.complete && el.naturalWidth>0})")
+                page.wait_for_function("document.getElementById('video').readyState >= 2")
+                page.locator("#video").evaluate("(video) => video.play()")
+                page.wait_for_function("document.getElementById('video').currentTime > 0.1")
+                assert page.locator("#video").evaluate("(video) => video.videoWidth") == 16
+            with session(outsider) as context:
+                for path in media.values():
+                    response = context.request.get(origin + path)
+                    assert response.status == 404
+        finally:
+            browser.close()
+
 
 def test_capture_and_playback_real_s3_protocol(monkeypatch):
     url = urlsplit(os.environ.get("DATABASE_URL", ""))
@@ -57,12 +116,12 @@ def test_capture_and_playback_real_s3_protocol(monkeypatch):
             db.get(SocialConnection, connection).retention_days = 7
             db.commit()
 
-        # Valid tiny PNG/GIF and synthetic MP4 signature bytes. This tests the
-        # transport and range contract, not video decoding or browser rendering.
+        # Locally generated tiny PNG, two-frame GIF and 16x16 VP8 WebM.
+        # No personal/provider data, and no third-party media downloads.
         payloads = {
             "image": (base64.b64decode("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jS1cAAAAASUVORK5CYII="), "image/png"),
-            "gif": (base64.b64decode("R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7"), "image/gif"),
-            "video": (b"1234ftypmp42" + bytes(range(64)), "video/mp4"),
+            "gif": (base64.b64decode("R0lGODlhAgACAIEAAP8AAAAAAAAAAAAAACH/C05FVFNDQVBFMi4wAwEAAAAh+QQAFAAAACwAAAAAAgACAAAIBgABCAQQEAAh+QQBFAABACwAAAAAAgACAIEAAP8AAAAAAAAAAAAIBgABCAQQEAA7"), "image/gif"),
+            "video": (base64.b64decode("GkXfo59ChoEBQveBAULygQRC84EIQoKEd2VibUKHgQJChYECGFOAZwEAAAAAAAJGEU2bdLpNu4tTq4QVSalmU6yBoU27i1OrhBZUrmtTrIHWTbuMU6uEElTDZ1OsggEjTbuMU6uEHFO7a1OsggIw7AEAAAAAAABZAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAVSalmsCrXsYMPQkBNgIxMYXZmNjEuNy4xMDNXQYxMYXZmNjEuNy4xMDNEiYhAj0AAAAAAABZUrmvIrgEAAAAAAAA/14EBc8WIxFiGaCHVZr6cgQAitZyDdW5kiIEAhoVWX1ZQOIOBASPjg4QO5rKA4JCwgRC6gRCagQJVsIRVuYEBElTDZ/tzc59jwIBnyJlFo4dFTkNPREVSRIeMTGF2ZjYxLjcuMTAzc3PWY8CLY8WIxFiGaCHVZr5nyKFFo4dFTkNPREVSRIeUTGF2YzYxLjE5LjEwMSBsaWJ2cHhnyKFFo4hEVVJBVElPTkSHkzAwOjAwOjAxLjAwMDAwMDAwMAAfQ7Z1QIfngQCjvYEAAIDwAgCdASoQABAAAEcIhYWIhYSIAgICdaoD+AP6Ag1NGAD+/W7z/+OZNzDE/45t//FhPA4oyP/xUQCjlYEA+gCxAQABEBAAGAAYWC/0AAgAAKOVgQH0ALEBAAEQEAAYABhYL/QACAAAo5WBAu4AsQEAARAQABgAGFgv9AAIAAAcU7trkbuPs4EAt4r3gQHxggGj8IED"), "video/webm"),
         }
         records = [
             {"id": ident, "attachment": {"media_type": kind,
@@ -117,6 +176,9 @@ def test_capture_and_playback_real_s3_protocol(monkeypatch):
             assert anonymous.status_code == 403
             with pytest.raises(StorageError):
                 store.open_verified(row["storage_key"], "0" * 64, len(payload), mime)
+
+        if os.getenv("SAFESPHERE_RUN_BROWSER_TESTS") == "1":
+            browser_playback(client, outsider, rows)
 
         # A retained object is inaccessible once the DB retention deadline passes.
         with Session(engine) as db:
