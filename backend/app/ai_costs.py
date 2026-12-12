@@ -114,11 +114,13 @@ def reserve_call(engine,identity,owner,*,price_id,max_units,call_key="primary"):
         db.commit()
         return rid
 
-def mark_submitted(engine,identity,owner,reservation_id):
+def mark_submitted(engine,identity,owner,reservation_id,*,approval_guard=None):
     """One-way dispatch latch; a second invocation must not resend."""
     with Session(engine) as db:
         task=_lock_task(db,identity.task_id,owner)
         if not task or _identity(db,task,identity.input_hash,identity.context_hash)!=identity or not _current_input(db,task,identity):
+            return False
+        if approval_guard is not None and not approval_guard(db,task):
             return False
         w,r=_budget_rows(db,task["workspace_id"],identity.job_id)
         if not w or not r or any(_exceeds(b) for b in (w,r)):

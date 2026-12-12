@@ -53,7 +53,7 @@
 | SS-013 M1 | CODED/TESTED #39 — reservation and usage contracts; live reconciliation/approval pending | 012 | Actual unit/cost ledger, current pricing snapshots, atomic reservations, 30% markup, budget tests |
 | SS-014 M3 | CODED/TESTED #40 — multilingual text/evidence contract; actual inference and requeue integration pending | 012 | A1 multilingual taxonomy/preprocessing/context and output schema |
 | SS-015 M3 | PARTIAL — synthetic evaluation harness; real candidate evaluation and adjudication pending | 014 | Labeled evaluation corpus, benchmark candidate models, precision/recall/FPR, calibration, prompt injection |
-| SS-016 M3 | TODO | 013–015 | Real A1 efficient model, microbatch/Batch adapter, live vs historical, idempotent per-comment result, escalation |
+| SS-016 M3 | PARTIAL — gated online adapter; real evaluation, batch and live verification pending | 013–015 | Real A1 efficient model, microbatch/Batch adapter, live vs historical, idempotent per-comment result, escalation |
 | SS-019 M3/M2 | TODO | 044,046,012,013,015 | Real A2 image OCR+vision, GIF timed frames, video frames/audio/OCR/transcript and fusion; partial coverage, caching |
 | SS-017 M1/M3 | TODO | 013,016,019,050,051 | Integrate real one-click Start Analysis with sequential 100-record historical barrier and parallel modality pools; automatic bounded monitoring, budgets, latest-version fencing; no fictional results |
 | SS-018 M5 | TODO | 017,048,051 | Real one-click analysis/results UI, simple progress, Pause/Resume/Stop monitoring, current edited result, cost/coverage, separate demo |
@@ -146,3 +146,9 @@ SS-014: deterministic NFC and line-ending normalization, conservative Bangla/Eng
 SS-015: small authored synthetic multilingual evaluation seed (dev/test split; no user data), frozen corpus hash and candidate provenance, strict evidence/identity validation, missing/invalid coverage, per-label precision/recall/F1/FPR, language accuracy, severe/review recall, legitimate-criticism false positives, injection label checks, optional calibration and latency. Offline evaluator only; no candidate performance or promotion claim. Independent annotation/adjudication, larger held-out corpus, approved thresholds, real candidate runs, spend and provider-policy verification remain required. CI pending.
 
 SS-013 #39 merged e2b46a10ff6156d6ee43eb5cc2a644982fbf594b; CI 48960207840 (129 backend, 8 frontend), storage 48960207817 and scale 48960207860 passed after correcting SQL. SS-014 #40 merged 2827f310b789b837de7a10c932d50ed2669653be; CI 48960372790, storage 48960372724 and scale 48960372772 passed. Copilot review unavailable due to quota; live inference, paid calls and production migrations remain gated.
+
+
+### SS-016 — gated single-comment online A1 adapter (partial)
+Implemented fixed OpenAI Responses transport, strict schema, exact evidence validation, immutable approved model/policy/price/evaluation artifact, scoped owner transfer approval, disabled-by-default settings, pre-call budget reservation and dispatch latch, non-overlapping actual token accounting, and fail-closed ambiguous reconciliation. Mock transport only; no model selected, no external calls or prices seeded. `store=false` is not proof of zero provider retention. Actual evaluation, independent review, privacy/provider approval, model-specific live verification, microbatch allocation and provider Batch execution remain pending. SS-015 offline harness merged in PR #41 (CI and scale success); it does not establish model accuracy or promotion.
+
+Provider contract references: https://developers.openai.com/api/reference/resources/responses/methods/create ; https://developers.openai.com/api/docs/guides/structured-outputs ; https://developers.openai.com/api/docs/guides/your-data .
