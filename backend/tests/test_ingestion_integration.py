@@ -637,7 +637,7 @@ def test_ss044_exact_version_capture_and_scoped_dedup(monkeypatch):
     from io import BytesIO
     from sqlalchemy import text
     from app.media_worker import process_one_media
-    from app.media_cleanup import process_asset
+    from app.media_cleanup import process_asset, process_due_page
     from app.media_storage import StorageError
     settings=get_settings().model_copy(update={"comment_ingestion_enabled":True,
         "media_storage_enabled":True,"media_s3_bucket":"private-ci","media_s3_access_key":"ci-access",
@@ -763,9 +763,30 @@ def test_ss044_exact_version_capture_and_scoped_dedup(monkeypatch):
         MemoryStore.objects[old_key]=payloads["video"][0]
         db.execute(text("UPDATE media_assets SET cleanup_due_at=now()-interval '1 second' WHERE id=:id"),{"id":video_asset})
         db.commit()
-    assert process_asset(engine,cleanup,workspace,conn_id,video_asset,storage_factory=MemoryStore)=="retired"
+    # Scan at most two candidates per call and advance an opaque asset cursor.
+    totals={}
+    after=None
+    for _ in range(3):
+        result=process_due_page(engine,cleanup,workspace,conn_id,after=after,limit=2,storage_factory=MemoryStore)
+        assert result["status"]=="scanned" and sum(result["counts"].values())<=2
+        for outcome,count in result["counts"].items():
+            totals[outcome]=totals.get(outcome,0)+count
+        if not result["has_more"]:
+            break
+        after=UUID(result["next_after_id"])
+    assert totals=={"retired":1,"blocked":3}
     assert old_key not in MemoryStore.objects and active["storage_key"] in MemoryStore.objects
     assert len(MemoryStore.objects)==3
+    # A direct new dependency cannot attach itself to the retired generation.
+    from sqlalchemy.exc import IntegrityError
+    with Session(engine) as db:
+        with pytest.raises(IntegrityError):
+            db.execute(text("""INSERT INTO media_derivatives(asset_id,workspace_id,connection_id,kind,processor_version,
+                parameters_hash,storage_key,sha256_hex,file_size_bytes)
+                VALUES (:a,:w,:c,'thumbnail','ci','aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa',
+                :key,'bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb',1)"""),
+                {"a":video_asset,"w":workspace,"c":conn_id,"key":"must-not-attach-"+str(conn_id)})
+        db.rollback()
 
 
     # Re-observation never creates a duplicate occurrence.
