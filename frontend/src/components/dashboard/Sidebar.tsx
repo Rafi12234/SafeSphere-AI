@@ -10,6 +10,7 @@ import {
   Briefcase,
   FileCheck2,
   Settings,
+  Wallet,
   ShieldAlert,
 } from "lucide-react";
 import { siteConfig } from "@/lib/site";
@@ -22,6 +23,7 @@ const NAV_ITEMS = [
   { title: "Cases", href: "/cases", icon: Briefcase },
   { title: "Reports", href: "/reports", icon: FileCheck2 },
   { title: "Copilot", href: "/copilot", icon: Search },
+  { title: "Billing", href: "/billing", icon: Wallet },
   { title: "Settings", href: "/settings", icon: Settings },
 ];
 

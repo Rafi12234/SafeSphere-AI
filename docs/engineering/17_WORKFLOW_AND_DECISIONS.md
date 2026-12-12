@@ -222,3 +222,5 @@ SS-034: web package preview, step-up confirmation, revocation, browser hash veri
 G5 integration hardening: bounded natural-language read-only topic suggestion, explicit context confirmation, retained turn history, deterministic answer and typed action UUID parsing. No live activation. CI pending.
 
 SS-035: G6 gate, unified actual and held financial records, exact decimal owner cap and append-only statement reviews/adjustments, cross-agent receipt identity. No production migration, final tax invoice or payments. CI pending.
+
+SS-036: real owner billing UI and decimal/date state tests, no fake prices/payment. CI pending.
