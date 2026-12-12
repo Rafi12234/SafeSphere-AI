@@ -1,8 +1,8 @@
 """SS-044 bounded, read-only asset retention review.
 
 Never delete objects based on a single occurrence's expiration. This planner
-is not permission to erase bytes: a future cleanup executor must fence every
-writer, recheck dependencies, and verify object-store version/hold semantics.
+is not permission to erase bytes: the opt-in cleanup executor rechecks the
+same eligibility under the workspace and asset locks.
 """
 from sqlalchemy import text
 
@@ -15,6 +15,7 @@ WITH page AS MATERIALIZED (
     SELECT a.id,a.workspace_id,a.connection_id,a.status,a.created_at,a.file_size_bytes,a.storage_key
     FROM media_assets a
     WHERE a.workspace_id=:w AND a.connection_id=:c
+      AND (CAST(:asset AS uuid) IS NULL OR a.id=CAST(:asset AS uuid))
       AND (CAST(:after AS uuid) IS NULL OR a.id>CAST(:after AS uuid))
     ORDER BY a.id LIMIT :limit
 )
@@ -31,6 +32,10 @@ SELECT p.id,p.status,p.created_at,p.file_size_bytes,
       OR EXISTS(SELECT 1 FROM report_versions r WHERE r.workspace_id=p.workspace_id AND r.document_storage_key=p.storage_key)
       OR EXISTS(SELECT 1 FROM ai_model_runs r JOIN comment_media m ON m.comment_id=r.comment_id AND m.workspace_id=r.workspace_id
           WHERE m.asset_id=p.id)
+      OR EXISTS(SELECT 1 FROM scan_findings f JOIN comment_media m ON m.comment_id=f.comment_id AND m.workspace_id=f.workspace_id
+          WHERE m.asset_id=p.id)
+      OR EXISTS(SELECT 1 FROM moderation_actions f JOIN comment_media m ON m.comment_id=f.comment_id AND m.workspace_id=f.workspace_id
+          WHERE m.asset_id=p.id)
       OR EXISTS(SELECT 1 FROM analysis_batch_members b JOIN comment_media m
           ON m.comment_id=b.comment_id AND m.content_version=b.content_version
           WHERE m.asset_id=p.id) AS dependent_data,
@@ -40,20 +45,29 @@ FROM page p ORDER BY p.id
 """
 
 
+def reason(row,retention_days):
+    return ("policy_not_set" if not retention_days else
+            "live_or_inflight_reference" if row["protected_occurrence"] else
+            "dependent_data" if row["dependent_data"] else
+            "retention_not_elapsed" if not row["old_enough"] else
+            "operator_review")
+
+
+def review_asset(db,workspace,connection,retention_days,asset_id):
+    row=db.execute(text(REVIEW_SQL),{"w":workspace,"c":connection,"days":retention_days,
+        "after":None,"asset":asset_id,"limit":1}).mappings().one_or_none()
+    return None if row is None else reason(row,retention_days)
+
+
 def review_assets(db,workspace,connection,retention_days,*,after=None,limit=25):
     if not 1<=limit<=100:
         raise ValueError("Invalid review page size")
     rows=db.execute(text(REVIEW_SQL),{"w":workspace,"c":connection,"days":retention_days,
-        "after":after,"limit":limit+1}).mappings().all()
+        "after":after,"asset":None,"limit":limit+1}).mappings().all()
     more=len(rows)>limit
     result=[]
     for row in rows[:limit]:
-        reason=("policy_not_set" if not retention_days else
-                "live_or_inflight_reference" if row["protected_occurrence"] else
-                "dependent_data" if row["dependent_data"] else
-                "retention_not_elapsed" if not row["old_enough"] else
-                "operator_review")
         result.append({"id":str(row["id"]),"status":row["status"],"created_at":row["created_at"],
-                       "file_size_bytes":row["file_size_bytes"],"review_reason":reason})
+                       "file_size_bytes":row["file_size_bytes"],"review_reason":reason(row,retention_days)})
     return {"assets":result,"next_after_id":result[-1]["id"] if more else None,
             "has_more":more,"automatic_purge":False,"deletion_performed":False}
