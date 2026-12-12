@@ -1,0 +1,34 @@
+# G3 environment and activation checklist
+
+## Credentials (server only)
+
+Copy `backend/.env.example` to an ignored `backend/.env` for local use, or enter the same variables as secret environment settings on the backend and worker host. Never commit keys, put them into frontend variables, or paste them into logs.
+
+```dotenv
+AI_OPENAI_API_KEY=
+AI_A1_ENABLED=false
+AI_A1_DATA_TRANSFER_APPROVED=false
+```
+
+The standard `OPENAI_API_KEY` is also accepted if `AI_OPENAI_API_KEY` is absent. Use only one; the explicit application variable has precedence, including when blank. Restart the backend/worker after changing environment settings. Missing or placeholder keys disable A1; they do not break the saved-comment UI. There is no default paid model or price.
+
+## Read-only verification
+
+From the backend directory, with dependencies installed:
+
+```sh
+python -m app.a1_worker --check
+```
+
+This reports only booleans for key presence, flags, schema and local configuration. It makes no provider calls, changes no DB rows, and does not establish provider key validity. If the schema is not ready, review and apply the required migrations with a backup under the documented database procedure.
+
+## Activation gates (not satisfied by a key alone)
+
+1. Evaluate real candidate models on approved data; select a dated model snapshot, reviewed policy/prompt/extractor and verified current per-unit price. Record evidence of evaluation and approval. Do not copy the synthetic CI fixture rates/approvals into production.
+2. Confirm provider privacy/retention terms and the selected Page owner's data-transfer approval. `store=false` is not proof of zero retention.
+3. Approve finite workspace/run USD caps, with eligible 30% markup and current actual usage accounting.
+4. Enable A1 flags on the server only after those checks. An existing authorized real run with its model configuration is required. The internal scoped consumer accepts `python -m app.a1_worker --workspace UUID --job UUID --once` (one claim) or without `--once` (foreground loop). It does not create a real run or fetch history. Public one-click launch and combined worker deployment remain pending.
+5. Verify a small approved live sample, exact provider usage and privacy controls before broader use. No paid provider calls have been performed in CI. Ambiguous or already-paid attempts missing a result require reconciliation; do not automatically buy the same result again.
+6. A2, fusion, provider Batch and full end-to-end activation remain under G3 development. Adding a key alone cannot make unfinished sections work.
+
+No actual keys, prices, approvals or live credentials are included in the repository.

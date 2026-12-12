@@ -65,9 +65,13 @@ class ApprovedConfig:
     approval_id: object
     transfer_id: object
 
+def key_configured(settings):
+    key=settings.ai_openai_api_key
+    return bool(key and key==key.strip() and not any(ch.isspace() for ch in key)
+                and not key.upper().startswith(("REPLACE_","YOUR_","CHANGEME","PLACEHOLDER")))
+
 def configured(settings):
-    return bool(settings.ai_a1_enabled and settings.ai_a1_data_transfer_approved and settings.ai_openai_api_key
-                and not settings.ai_openai_api_key.startswith(("REPLACE_","YOUR_")))
+    return bool(settings.ai_a1_enabled and settings.ai_a1_data_transfer_approved and key_configured(settings))
 
 def _approved(db,task,identity):
     if task["pool"]!="text":

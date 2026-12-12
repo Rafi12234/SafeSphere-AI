@@ -92,9 +92,10 @@ def reserve_call(engine,identity,owner,*,price_id,max_units,call_key="primary"):
                 raise ValueError("Conflicting reservation identity")
             return prior["id"] if prior["status"]=="reserved" else None
         # A crash or ambiguous prior submission must not silently trigger a
-        # second paid call. Reconcile or release the prior reservation first.
+        # second paid call. Even settled usage without a committed result
+        # requires explicit recovery; do not silently buy the same result again.
         if db.execute(text("""SELECT EXISTS(SELECT 1 FROM ai_cost_reservations
-            WHERE task_id=:id AND call_key=:call_key AND status IN ('reserved','submitted','ambiguous'))"""),
+            WHERE task_id=:id AND call_key=:call_key AND status IN ('reserved','submitted','ambiguous','settled'))"""),
             {**task,"call_key":call_key}).scalar_one():
             return None
         w,r=_budget_rows(db,task["workspace_id"],identity.job_id)
