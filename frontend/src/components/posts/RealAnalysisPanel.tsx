@@ -12,7 +12,7 @@ type Assessment={stage:string;outcome:string;reused:boolean;payload:{
   primary_label:string;labels:string[];severity:string;explanation:string;coverage:string;requires_review:boolean;
   evidence_spans?:{start:number;end:number;quote:string}[];
   observations?:{frame_index:number;observation:string;visible_text:string}[];
-  media_manifest?:{coverage:string;timestamp_kind:string;asr_status:string;frames:{index:number;timestamp_ms:number|null}[]};
+  media_manifest?:{coverage:string;timestamp_kind:string;asr_status:string;ocr_status?:string;ocr?:{frame_index:number;timestamp_ms:number|null;text:string}[];transcript?:{start_ms:number;end_ms:number;text:string}[];frames:{index:number;timestamp_ms:number|null}[]};
 }};
 export function RealAnalysisPanel({postId,run,preparing}:{postId:string;run?:AnalysisProgress|null;preparing:boolean}) {
   const qc=useQueryClient();
@@ -68,7 +68,12 @@ export function CommentAssessment({jobId,commentId,version}:{jobId:string;commen
           <p>{item.payload.coverage} coverage{item.payload.requires_review?" · human review required":""}</p>
           {item.payload.evidence_spans?.map(span=><p key={span.start} className="border-l pl-2 whitespace-pre-wrap">{span.quote}</p>)}
           {item.payload.observations?.map(obs=><p key={obs.frame_index}>Frame {obs.frame_index}: {obs.observation}{obs.visible_text?" · Model-read text (unverified): "+obs.visible_text:""}</p>)}
-          {item.payload.media_manifest && <p>Media: {item.payload.media_manifest.timestamp_kind.replaceAll("_"," ")} · Audio transcription: {item.payload.media_manifest.asr_status.replaceAll("_"," ")}</p>}
+          {item.payload.media_manifest && <div className="space-y-1">
+            <p>Media: {item.payload.media_manifest.timestamp_kind.replaceAll("_"," ")} · Audio transcription: {item.payload.media_manifest.asr_status.replaceAll("_"," ")}</p>
+            {item.payload.media_manifest.ocr_status && <p>Independent OCR: {item.payload.media_manifest.ocr_status}</p>}
+            {item.payload.media_manifest.ocr?.filter(o=>o.text).map(o=><p key={o.frame_index}>Frame {o.frame_index} · Unverified OCR: {o.text}</p>)}
+            {item.payload.media_manifest.transcript?.map((o,i)=><p key={i}>{(o.start_ms/1000).toFixed(1)}–{(o.end_ms/1000).toFixed(1)}s · Unverified speech: {o.text}</p>)}
+          </div>}
         </div>)}
         <p className="text-muted-foreground text-xs">Preliminary assessment, not a legal determination.</p>
       </div>}

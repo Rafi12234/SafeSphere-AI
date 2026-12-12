@@ -30,6 +30,10 @@ class Settings(BaseSettings):
     ai_default_gif_model_revision: str = ""
     ai_default_video_model_revision: str = ""
     ai_real_runs_enabled: bool = False  # Explicit reviewed real run orchestration gate.
+    ai_a2_local_signals_enabled: bool = False  # Reviewed OCR/ASR environment required.
+    ai_asr_cli_path: str = "/opt/whisper/bin/whisper-cli"
+    ai_asr_model_path: str = ""
+    ai_asr_model_sha256: str = ""
     ai_a2_enabled: bool = False
     ai_a2_data_transfer_approved: bool = False
     ai_a2_decoder_isolation_approved: bool = False  # Reviewed deployment, not automatic sandbox.

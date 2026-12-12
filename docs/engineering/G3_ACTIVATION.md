@@ -60,3 +60,6 @@ After reviewed deployment, configure `AI_DEFAULT_TEXT_MODEL_REVISION`, `AI_DEFAU
 
 ### A3 incident review
 After applying reviewed 0022, enable `AI_INCIDENTS_ENABLED=true` and run `python -m app.ai_incidents` in a separate bounded worker (or `--once`). Projection is asynchronous; current evidence is revalidated on read. No additional provider charge and no automatic action or legal conclusion.
+
+
+SS-019 independent media signals: bounded Tesseract English/Bengali OCR on verified sampled frames (dedup by frame hash), local whisper.cpp speech transcription of bounded extracted WAV with reviewed SHA-256 weights, timestamp/size validation, fail-closed partial coverage, independent unverified machine readings in prompt and persisted manifest. No new provider cost, no runtime weight downloads. Optional isolated deployment requires installed OCR/ASR and reviewed model weights; actual ASR quality/weight smoke remains external. New prompt/extractor revisions require fresh model approval. CI includes real generated-image OCR and mocked ASR contract. No production activation. CI pending.

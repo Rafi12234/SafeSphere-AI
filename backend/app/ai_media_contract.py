@@ -9,6 +9,7 @@ from .ai_text import load_text_input,TextInput
 from .ai_media_input import load_source,MediaSource,prepare_media_source
 from .ai_media_decode import decode,Derivation,DECODER_VERSION
 from .media_storage import StorageError
+from .ai_media_signals import Signals,extract
 from .processing_queue import _lock_task
 
 def context_key(source,context):
@@ -25,6 +26,7 @@ class PreparedMedia:
     source:MediaSource
     context:TextInput
     derivation:Derivation
+    signals:Signals|None=None
 
     @property
     def context_hash(self):
@@ -32,25 +34,30 @@ class PreparedMedia:
 
     @property
     def input_hash(self):
-        return self.derivation.input_hash
+        return digest([self.derivation.input_hash,self.signals.key]) if self.signals is not None else self.derivation.input_hash
 
     @property
     def partial(self):
-        # No independent OCR/ASR yet. Vision reading is not a verified transcript.
-        return (self.derivation.coverage!="complete" or self.derivation.audio_status not in ("not_applicable","absent")
+        # Independent extraction does not make sampled video exhaustive.
+        missing=(self.signals.ocr_status!="processed" or self.signals.asr_status not in ("not_applicable","absent","transcribed")) if self.signals is not None else self.derivation.audio_status not in ("not_applicable","absent")
+        return (self.derivation.coverage!="complete" or missing
             or self.context.text_truncated or self.context.context_truncated or self.context.parent_missing)
 
     def manifest(self):
-        return {"source_sha256":self.source.sha,"decoder_version":DECODER_VERSION,
+        result={"source_sha256":self.source.sha,"decoder_version":DECODER_VERSION,
             "duration_ms":self.derivation.duration_ms,"coverage":self.derivation.coverage,
             "reason":self.derivation.reason,"audio_status":self.derivation.audio_status,
             "timestamp_kind":"nominal_sampling" if self.source.kind=="video" else "decoded_frame",
             "frames":[{"index":f.index,"timestamp_ms":f.timestamp_ms,"sha256":f.sha256_hex} for f in self.derivation.frames],
             "ocr_method":"model_visual_reading_unverified","asr_status":"not_performed"}
+        if self.signals is not None:
+            result.update(self.signals.manifest())
+        return result
 
 def prepare_media_stage(engine,settings,task_id,owner,**kwargs):
     with prepare_media_source(engine,settings,task_id,owner,**kwargs) as (source,stream):
         derivation=decode(source,stream)
+    signals=extract(derivation,settings) if settings.ai_a2_local_signals_enabled else None
     with Session(engine) as db:
         task=_lock_task(db,task_id,owner)
         if not task or load_source(db,task,lock=True)!=source:
@@ -58,7 +65,7 @@ def prepare_media_stage(engine,settings,task_id,owner,**kwargs):
         context=load_text_input(db,task,lock=True,allow_empty=True)
         if context is None:
             return None
-        prepared=PreparedMedia(source,context,derivation)
+        prepared=PreparedMedia(source,context,derivation,signals)
         identity=_identity(db,task,prepared.input_hash,prepared.context_hash)
         return (identity,prepared) if identity else None
 
