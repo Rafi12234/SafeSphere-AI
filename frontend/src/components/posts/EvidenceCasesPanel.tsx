@@ -3,6 +3,7 @@ import {useState,useRef} from "react";
 import {useQuery,useMutation,useQueryClient} from "@tanstack/react-query";
 import {apiClient} from "@/lib/api/client";
 import {Button} from "@/components/ui/button";
+import {ReportRevisionPanel} from "./ReportRevisionPanel";
 import {CommentContent,type CommentAttachmentData} from "./CommentContent";
 type Case={id:string;title:string;status:string;revision:number;created_at:string};
 type Manifest={text:string|null;permalink:string|null;author_display_name:string|null;published_at:string|null;selected_at:string;
@@ -67,6 +68,7 @@ function ReportView({caseId,reportId,revision,manage,latest}:{caseId:string;repo
      <Button size="sm" disabled={!reason.trim()||change.isPending}>Record review</Button>
      {change.error&&<p role="alert" className="text-sm text-destructive">{change.error.message}</p>}
    </form>}
+   {manage&&<ReportRevisionPanel key={reportId} caseId={caseId} reportId={reportId} manifestHash={report.manifest_hash} caseRevision={revision} latest={latest}/>}
  </article>;
 }
 function CaseDetail({id,manage}:{id:string;manage:boolean}){
