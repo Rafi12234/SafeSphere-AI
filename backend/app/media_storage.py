@@ -7,6 +7,7 @@ import base64
 import hashlib
 import re
 from urllib.parse import urlsplit
+from uuid import UUID
 
 import boto3
 from botocore.config import Config
@@ -33,10 +34,21 @@ def storage_configured(settings):
         return False
 
 
-def object_key(workspace,connection,sha):
+def object_key(workspace,connection,sha,asset_id=None):
     if not re.fullmatch(r"[0-9a-f]{64}",sha):
         raise ValueError("Invalid content hash")
-    return f"workspaces/{workspace}/connections/{connection}/media/{sha}"
+    prefix=f"workspaces/{workspace}/connections/{connection}/media/{sha}"
+    # Historical keys remain readable. Every new generation has a UUID
+    # suffix; a retired key can never be reused by another capture.
+    return prefix if asset_id is None else f"{prefix}/{UUID(str(asset_id))}"
+
+
+def valid_object_key(key,workspace,connection,sha,asset_id):
+    try:
+        return key in (object_key(workspace,connection,sha),
+                       object_key(workspace,connection,sha,asset_id))
+    except (TypeError,ValueError):
+        return False
 
 
 class PrivateStorage:
@@ -91,6 +103,30 @@ class PrivateStorage:
         if not self._matches(head,sha,size,mime):
             raise StorageError("Stored object integrity metadata mismatch")
 
+
+    def delete_verified(self,key,sha,size,mime):
+        """Erase one retired generation, never a mismatched or versioned object.
+
+        Versioned or suspended buckets require a separate approved all-version
+        erasure protocol. Do not treat a delete marker as physical deletion.
+        """
+        try:
+            versioning=self.client.get_bucket_versioning(Bucket=self.bucket)
+            if versioning.get("Status") is not None or versioning.get("MFADelete") is not None:
+                raise StorageError("Versioned storage requires operator review")
+            head=self._head(key)
+            if head is None:
+                return
+            if (not self._matches(head,sha,size,mime) or not head.get("ETag")
+                    or head.get("VersionId") not in (None,"null")
+                    or head.get("ObjectLockMode") is not None
+                    or head.get("ObjectLockLegalHoldStatus")=="ON"):
+                raise StorageError("Stored object requires operator review")
+            self.client.delete_object(Bucket=self.bucket,Key=key,IfMatch=head["ETag"])
+            if self._head(key) is not None:
+                raise StorageError("Object absence could not be verified")
+        except (ClientError,BotoCoreError):
+            raise StorageError("Private media deletion unavailable") from None
 
     def open_verified(self,key,sha,size,mime,selection=None):
         params={"Bucket":self.bucket,"Key":key}
