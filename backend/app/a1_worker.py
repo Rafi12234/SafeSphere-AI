@@ -61,7 +61,7 @@ def _candidate(db,workspace,job):
             OR (t.status='running' AND t.lease_until<now()))
           AND NOT EXISTS(SELECT 1 FROM ai_cost_reservations cr WHERE cr.task_id=t.id
               AND cr.status IN ('reserved','submitted','ambiguous','settled'))
-        ORDER BY t.available_at,t.created_at,t.id LIMIT 1"""),{"w":workspace,"j":job}).mappings().one_or_none()
+        ORDER BY CASE WHEN b.lane='fresh' THEN 0 ELSE 1 END,t.available_at,t.created_at,t.id LIMIT 1"""),{"w":workspace,"j":job}).mappings().one_or_none()
     if not row:
         return None
     ident=SimpleNamespace(job_id=job,model_revision_id=row["model_revision_id"])
@@ -93,7 +93,10 @@ def process_one_text(engine,settings,workspace,job,*,client_factory=None):
     task=claim_task(engine,"text",workspace_id=workspace,job_id=job,task_id=ident,real_only=True,lease_seconds=300)
     if task is None:
         return "idle"
-    outcome=execute_claimed_text(engine,settings,task["id"],task["lease_owner"],client_factory=client_factory)
+    from .a1_microbatch import try_group
+    outcome=try_group(engine,settings,task,client_factory=client_factory)
+    if outcome is None:
+        outcome=execute_claimed_text(engine,settings,task["id"],task["lease_owner"],client_factory=client_factory)
     if outcome in ("blocked","disabled"):
         _defer_unspent(engine,task)
     # Reconcile terminal stage results, but leave pending cost ambiguity
