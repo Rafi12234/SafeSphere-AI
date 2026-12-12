@@ -101,7 +101,7 @@ def _params(row,ident):
 def _existing(db,params):
     return db.execute(text("""SELECT id,outcome,payload FROM ai_stage_results WHERE workspace_id=:workspace_id
         AND connection_id=:connection_id AND post_id=:post_id AND comment_id=:comment_id
-        AND content_version=:content_version AND stage=:pool AND reuse_key=:key"""),params).mappings().one_or_none()
+        AND content_version=:content_version AND stage=:pool AND reuse_key=:key AND outcome='succeeded'"""),params).mappings().one_or_none()
 
 def _link(db,row,result_id,reused,outcome):
     db.execute(text("""INSERT INTO ai_stage_result_links(task_id,batch_id,workspace_id,connection_id,post_id,comment_id,

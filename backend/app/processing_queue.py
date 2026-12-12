@@ -71,9 +71,9 @@ def dispatch_outbox(engine,*,limit=100,workspace_id=None):
     return count
 
 
-def claim_task(engine,pool,*,lease_seconds=LEASE_SECONDS,workspace_id=None,synthetic_only=False):
+def claim_task(engine,pool,*,lease_seconds=LEASE_SECONDS,workspace_id=None,synthetic_only=False,real_only=False):
     """Internal consumers only; separate pool claim and fenced lease recovery."""
-    if pool not in POOLS or not 1<=lease_seconds<=600:
+    if pool not in POOLS or not 1<=lease_seconds<=600 or (synthetic_only and real_only) or (real_only and pool=='route'):
         raise ValueError("Invalid processing pool or lease")
     with Session(engine) as db:
         ident=db.execute(text("""SELECT t.id FROM processing_tasks t
@@ -86,11 +86,12 @@ def claim_task(engine,pool,*,lease_seconds=LEASE_SECONDS,workspace_id=None,synth
               AND (t.batch_id IS NULL OR EXISTS(SELECT 1 FROM analysis_batches b JOIN comment_ingestion_jobs j ON j.id=b.job_id JOIN analysis_runs r ON r.job_id=j.id
                     WHERE b.id=t.batch_id AND b.status='open' AND j.execution_kind='analysis'
                       AND r.status='active' AND r.budget_approved AND (NOT :synthetic_only OR r.profile='synthetic')
+                      AND (NOT :real_only OR r.profile='real')
                       AND (b.lane='fresh' OR j.status='awaiting_analysis')))
               AND (t.pool<>'fusion' OR NOT EXISTS(SELECT 1 FROM analysis_batch_stages s
                     WHERE s.batch_id=t.batch_id AND s.comment_id=t.comment_id AND s.content_version=t.content_version
                       AND s.stage<>'fusion' AND s.status NOT IN ('succeeded','reused','partial','failed','unavailable')))
-            ORDER BY t.available_at,t.created_at,t.id LIMIT 1 FOR UPDATE OF t SKIP LOCKED"""),{"pool":pool,"workspace":workspace_id,"synthetic_only":synthetic_only}).scalar_one_or_none()
+            ORDER BY t.available_at,t.created_at,t.id LIMIT 1 FOR UPDATE OF t SKIP LOCKED"""),{"pool":pool,"workspace":workspace_id,"synthetic_only":synthetic_only,"real_only":real_only}).scalar_one_or_none()
         if ident is None:
             return None
         now=datetime.now(timezone.utc)
@@ -169,6 +170,17 @@ def settle_task(engine,task_id,owner,*,success,writer=None,retryable=True):
                     AND comment_id=:comment_id AND content_version=:content_version AND stage=:pool"""),row).scalar_one()
                 if stage not in TERMINAL_STAGES:
                     raise ValueError("Stage result is not terminal")
+                profile=db.execute(text("""SELECT r.profile FROM analysis_batches b
+                    JOIN analysis_runs r ON r.job_id=b.job_id WHERE b.id=:batch_id"""),row).scalar_one()
+                if profile=="real" and stage in ("succeeded","reused","partial"):
+                    if not db.execute(text("""SELECT EXISTS(SELECT 1 FROM ai_stage_result_links l
+                        JOIN ai_stage_results a ON a.id=l.result_id
+                        WHERE l.task_id=:id AND
+                          ((:stage='reused' AND l.reused AND a.outcome='succeeded') OR
+                           (:stage='succeeded' AND NOT l.reused AND a.outcome='succeeded') OR
+                           (:stage='partial' AND NOT l.reused AND a.outcome='partial')))"""),
+                        {**row,"stage":stage}).scalar_one():
+                        raise ValueError("Real stage requires a matching result receipt")
             elif writer is not None:
                 writer(db,row)
             status="completed"

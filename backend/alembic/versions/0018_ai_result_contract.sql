@@ -57,12 +57,12 @@ CREATE TABLE ai_stage_results (
  outcome text NOT NULL CHECK(outcome IN ('succeeded','partial')),
  payload jsonb NOT NULL CHECK(jsonb_typeof(payload)='object' AND octet_length(payload::text)<=32768),
  created_at timestamptz NOT NULL DEFAULT now(),
- UNIQUE(workspace_id,connection_id,post_id,comment_id,content_version,stage,reuse_key),
  UNIQUE(id,workspace_id,connection_id,post_id,comment_id,content_version,stage),
  FOREIGN KEY(comment_id,content_version,workspace_id,connection_id,post_id)
  REFERENCES comment_versions(comment_id,version,workspace_id,connection_id,post_id) ON DELETE CASCADE,
  FOREIGN KEY(model_revision_id,stage) REFERENCES model_registry(id,stage)
 );
+CREATE UNIQUE INDEX uq_ai_complete_result_reuse ON ai_stage_results(workspace_id,connection_id,post_id,comment_id,content_version,stage,reuse_key) WHERE outcome='succeeded';
 CREATE FUNCTION safesphere_stage_result_immutable() RETURNS trigger LANGUAGE plpgsql AS $$
 BEGIN
  RAISE EXCEPTION 'Stage result immutable; create a new configuration' USING ERRCODE='23514';
