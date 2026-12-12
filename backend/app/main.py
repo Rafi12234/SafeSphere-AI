@@ -3,6 +3,8 @@ from fastapi.responses import JSONResponse
 from sqlalchemy import text
 from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import Session
+from time import monotonic
+from . import ops
 
 from .auth import router as auth_router
 from .authors import router as authors_router
@@ -29,7 +31,13 @@ async def origin_check(request: Request, call_next):
             _require_origin(request, get_settings())
         except HTTPException:
             return JSONResponse(status_code=403, content={"detail": "Invalid request origin"})
-    response = await call_next(request)
+    started=monotonic()
+    try:
+        response = await call_next(request)
+    except Exception:
+        if get_settings().ops_enabled:ops.api_record((monotonic()-started)*1000,500)
+        raise
+    if get_settings().ops_enabled:ops.api_record((monotonic()-started)*1000,response.status_code)
     # The session endpoint is authoritative, not cookie presence. Clear a
     # rejected cookie, including pre-SS-010 tokens and revoked sessions.
     if request.url.path == "/auth/me" and response.status_code == 401:
@@ -105,3 +113,10 @@ app.include_router(delivery_router)
 
 from .billing_api import router as billing_router
 app.include_router(billing_router)
+
+@app.get('/health/latency')
+def latency(request:Request,db:Session=Depends(get_db)):
+    from .facebook import _workspace_context
+    if not get_settings().ops_enabled:raise HTTPException(404,'Metrics disabled')
+    _workspace_context(request,db,manage=True)
+    return ops.api_snapshot()

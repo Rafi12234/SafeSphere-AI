@@ -224,3 +224,5 @@ G5 integration hardening: bounded natural-language read-only topic suggestion, e
 SS-035: G6 gate, unified actual and held financial records, exact decimal owner cap and append-only statement reviews/adjustments, cross-agent receipt identity. No production migration, final tax invoice or payments. CI pending.
 
 SS-036: real owner billing UI and decimal/date state tests, no fake prices/payment. CI pending.
+
+SS-037: opt-in redacted health sampler and alerts, bounded API process latency, throttled worker heartbeats, disposable PG backup/restore drill. Production observability transport and coordinated object restore pending. CI pending.

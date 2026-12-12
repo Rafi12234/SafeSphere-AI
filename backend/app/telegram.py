@@ -227,10 +227,12 @@ def main():
     p=argparse.ArgumentParser(description=__doc__);p.add_argument("--once",action="store_true");args=p.parse_args()
     s=get_settings()
     if not configured(s):raise SystemExit("Telegram not configured")
+    from .ops import heartbeat
     engine=get_engine()
     while True:
         cleanup(engine)
         a=inbox_one(engine,s);b=notice_one(engine,s);c=outbox_one(engine,s)
+        heartbeat(engine,s,'telegram')
         if args.once:return
         if not(a or b or c):time.sleep(2)
 if __name__=="__main__":main()

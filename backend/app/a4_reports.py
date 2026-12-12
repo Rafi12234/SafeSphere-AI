@@ -266,10 +266,12 @@ def main():
     p=argparse.ArgumentParser(description=__doc__);p.add_argument("--workspace",type=UUID);p.add_argument("--once",action="store_true");args=p.parse_args()
     settings=get_settings()
     if not settings.ai_reports_enabled:raise SystemExit("A4 worker disabled")
+    from .ops import heartbeat
     while True:
         from .revisions import purge_expired
         if settings.ai_revisions_enabled:purge_expired(get_engine())
         outcome=process_one(get_engine(),settings,args.workspace)
+        heartbeat(get_engine(),settings,'a4',error=outcome=='failed')
         if args.once:print(outcome);return
         if outcome in ("idle","disabled"):time.sleep(2)
 if __name__=="__main__":main()

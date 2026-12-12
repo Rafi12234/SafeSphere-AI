@@ -177,11 +177,14 @@ def run_worker(*,check_only=False):
         stopped=True
     signal.signal(signal.SIGINT,stop)
     signal.signal(signal.SIGTERM,stop)
+    from .ops import heartbeat
     while not stopped:
         try:
             worked=process_one_media(engine,settings)
+            heartbeat(engine,settings,'media')
         except Exception:
             log.error("Media capture iteration failed; retrying")
+            heartbeat(engine,settings,"media",error=True)
             worked=False
         if not worked:
             time.sleep(1)

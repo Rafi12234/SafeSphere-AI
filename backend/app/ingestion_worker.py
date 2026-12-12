@@ -319,6 +319,7 @@ def run_worker(*, check_only: bool = False) -> None:
     signal.signal(signal.SIGINT, stop)
     log.info("SafeSphere comment ingestion worker started")
     next_scheduler_tick = 0.0
+    from .ops import heartbeat
     while not stopped:
         try:
             if time.monotonic() >= next_scheduler_tick:
@@ -326,10 +327,12 @@ def run_worker(*, check_only: bool = False) -> None:
                 enqueue_due(engine, settings)
             event_worked = process_one_event(engine, settings)
             worked = process_one_page(engine, settings) or event_worked
+            heartbeat(engine,settings,'ingestion')
         except Exception:
             # Keep process alive after transient DB failures. Exception bodies
             # must not be logged, as DB/HTTP errors may contain credentials.
             log.error("Ingestion worker iteration failed; will retry")
+            heartbeat(engine,settings,"ingestion",error=True)
             worked = False
         if not worked:
             time.sleep(WORKER_SLEEP_SECONDS)

@@ -51,9 +51,11 @@ def main():
     settings=get_settings()
     if not settings.ai_real_scheduler_enabled or not configured(settings):
         raise SystemExit("Real scheduler disabled; review activation guide")
+    from .ops import heartbeat
     engine=get_engine();after=None
     while True:
         after,counts=process_round(engine,settings,args.pool,after)
+        heartbeat(engine,settings,'scheduler_'+args.pool,error=bool(counts.get('error')))
         if args.once:
             print(counts)
             return
