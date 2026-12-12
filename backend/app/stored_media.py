@@ -18,7 +18,7 @@ from .db import get_db
 from .facebook import _workspace_context
 from .posts import _selected_connection
 from .comments import attachment_for_view
-from .media_storage import PrivateStorage,StorageError,object_key,storage_configured
+from .media_storage import PrivateStorage,StorageError,valid_object_key,storage_configured
 
 router=APIRouter(prefix="/media",tags=["private-media"])
 SessionDep=Annotated[Session,Depends(get_db)]
@@ -88,7 +88,7 @@ def view_attachment(comment,media,settings,workspace,connection,post):
     if not isinstance(attachment,dict):
         return attachment
     state=media.get(comment.id)
-    if state and state["capture_status"]=="ready":
+    if state and state["capture_status"] in ("ready","expired"):
         # Never silently go back to Meta after a captured object expires or
         # storage is disabled; show unavailable and the explicit original link.
         available=bool(state["available"] and storage_configured(settings))
@@ -105,7 +105,7 @@ def content(media_id:UUID,request:Request,db:SessionDep):
     connection=_selected_connection(db,workspace)
     if connection is None or connection.status!="connected" or connection.is_demo or not connection.encrypted_token:
         raise HTTPException(404,"Stored media unavailable")
-    row=db.execute(text("""SELECT a.storage_key,a.sha256_hex,a.mime_type,a.file_size_bytes
+    row=db.execute(text("""SELECT a.id,a.storage_key,a.sha256_hex,a.mime_type,a.file_size_bytes
         FROM comment_media m JOIN media_assets a ON a.id=m.asset_id AND a.workspace_id=m.workspace_id AND a.connection_id=m.connection_id
         JOIN social_comments c ON c.id=m.comment_id AND c.current_version=m.content_version
           AND c.workspace_id=m.workspace_id AND c.connection_id=m.connection_id AND c.post_id=m.post_id
@@ -118,7 +118,7 @@ def content(media_id:UUID,request:Request,db:SessionDep):
     asset=dict(row)
     size=asset["file_size_bytes"]
     if (not 0<size<=MAX_SIZE or asset["mime_type"] not in MIME_TYPES
-            or asset["storage_key"]!=object_key(workspace,connection.id,asset["sha256_hex"])):
+            or not valid_object_key(asset["storage_key"],workspace,connection.id,asset["sha256_hex"],asset["id"])):
         raise HTTPException(404,"Stored media unavailable")
     try:
         selection=parse_range(request.headers.get("range"),size)
