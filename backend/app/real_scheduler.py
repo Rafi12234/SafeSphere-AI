@@ -23,10 +23,15 @@ def process_round(engine,settings,pool,after=None,*,client_factory=None):
         raise ValueError("Invalid pool")
     if not settings.ai_real_scheduler_enabled or not configured(settings):
         return None,{"disabled":1}
+    counts={}
+    if pool=="text" and settings.ai_a1_async_batch_transfer_approved:
+        from .a1_async_batch import poll_one
+        result=poll_one(engine,settings,client_factory=client_factory)
+        if result not in ("idle","disabled"):
+            counts["async_"+result]=1
     rows=run_page(engine,after)
     if not rows:
-        return None,{}
-    counts={}
+        return None,counts
     for workspace,job in rows:
         try:
             result=process_one(engine,settings,workspace,job,pool,client_factory=client_factory)

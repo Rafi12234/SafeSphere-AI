@@ -27,6 +27,8 @@ REQUIRED_RELATIONS=(
     "SELECT task_id,status,stage_reuse_key FROM ai_cost_reservations LIMIT 0",
     "SELECT task_id,reservation_id,provider_request_id FROM ai_cost_events LIMIT 0",
     "SELECT task_id,result_id,cost_event_id FROM ai_stage_result_links LIMIT 0",
+    "SELECT id,provider_batch_id,status FROM ai_async_batches LIMIT 0",
+    "SELECT id,provider_request_id,status FROM ai_microbatch_calls LIMIT 0",
     "SELECT id,batch_id,pool,lease_owner,status FROM processing_tasks LIMIT 0",
 )
 
@@ -93,8 +95,11 @@ def process_one_text(engine,settings,workspace,job,*,client_factory=None):
     task=claim_task(engine,"text",workspace_id=workspace,job_id=job,task_id=ident,real_only=True,lease_seconds=300)
     if task is None:
         return "idle"
+    from .a1_async_batch import try_submit
     from .a1_microbatch import try_group
-    outcome=try_group(engine,settings,task,client_factory=client_factory)
+    outcome=try_submit(engine,settings,task,client_factory=client_factory)
+    if outcome is None:
+        outcome=try_group(engine,settings,task,client_factory=client_factory)
     if outcome is None:
         outcome=execute_claimed_text(engine,settings,task["id"],task["lease_owner"],client_factory=client_factory)
     if outcome in ("blocked","disabled"):
