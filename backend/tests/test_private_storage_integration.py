@@ -4,6 +4,9 @@ from contextlib import contextmanager
 import hashlib
 from io import BytesIO
 import os
+import socket
+import threading
+import time
 from urllib.parse import urlsplit
 
 from cryptography.fernet import Fernet
@@ -24,6 +27,62 @@ pytestmark = pytest.mark.skipif(
     os.getenv("SAFESPHERE_RUN_S3_TESTS") != "1",
     reason="Requires isolated PostgreSQL and local S3-compatible storage",
 )
+
+@contextmanager
+def live_test_server():
+    # Bind an ephemeral loopback port before starting Uvicorn; no public listener.
+    import uvicorn
+    from app.main import app
+    with socket.socket() as listener:
+        listener.bind(("127.0.0.1", 0))
+        listener.listen()
+        server = uvicorn.Server(uvicorn.Config(app, log_level="warning", lifespan="off"))
+        thread = threading.Thread(target=server.run, kwargs={"sockets": [listener]}, daemon=True)
+        port = listener.getsockname()[1]
+        thread.start()
+        try:
+            deadline = time.monotonic() + 10
+            while not server.started and thread.is_alive() and time.monotonic() < deadline:
+                time.sleep(0.05)
+            assert server.started, "Disposable HTTP server did not start"
+            yield f"http://127.0.0.1:{port}"
+        finally:
+            server.should_exit = True
+            thread.join(timeout=10)
+            assert not thread.is_alive(), "Disposable HTTP server did not stop"
+
+
+def browser_playback(client, outsider, rows):
+    from playwright.sync_api import sync_playwright
+    with live_test_server() as origin, sync_playwright() as playwright:
+        browser = playwright.chromium.launch()
+        try:
+            def session(http_client):
+                context = browser.new_context()
+                context.add_cookies([{"name": cookie.name, "value": cookie.value, "url": origin}
+                                     for cookie in http_client.cookies.jar])
+                return context
+            with session(client) as context:
+                page = context.new_page()
+                page.goto(origin + "/openapi.json")
+                media = {r["media_type"]: f"/media/{r['id']}/content" for r in rows}
+                # Real Chromium decoders fetch actual authenticated HTTP/S3 bytes.
+                # This is browser transport/decoding smoke, not the Next.js UI.
+                page.set_content(f'<img id="image" src="{media["image"]}">'
+                                 f'<img id="gif" src="{media["gif"]}">'
+                                 f'<video id="video" src="{media["video"]}" muted preload="auto"></video>')
+                page.wait_for_function("['image','gif'].every(id => {const el=document.getElementById(id);return el.complete && el.naturalWidth>0})")
+                page.wait_for_function("document.getElementById('video').readyState >= 2")
+                page.locator("#video").evaluate("(video) => video.play()")
+                page.wait_for_function("document.getElementById('video').currentTime > 0.1")
+                assert page.locator("#video").evaluate("(video) => video.videoWidth") == 16
+            with session(outsider) as context:
+                for path in media.values():
+                    response = context.request.get(origin + path)
+                    assert response.status == 404
+        finally:
+            browser.close()
+
 
 def test_capture_and_playback_real_s3_protocol(monkeypatch):
     url = urlsplit(os.environ.get("DATABASE_URL", ""))
@@ -57,12 +116,12 @@ def test_capture_and_playback_real_s3_protocol(monkeypatch):
             db.get(SocialConnection, connection).retention_days = 7
             db.commit()
 
-        # Valid tiny PNG/GIF and synthetic MP4 signature bytes. This tests the
-        # transport and range contract, not video decoding or browser rendering.
+        # Locally generated tiny PNG, two-frame GIF and 16x16 VP8 WebM.
+        # No personal/provider data, and no third-party media downloads.
         payloads = {
             "image": (base64.b64decode("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jS1cAAAAASUVORK5CYII="), "image/png"),
-            "gif": (base64.b64decode("R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7"), "image/gif"),
-            "video": (b"1234ftypmp42" + bytes(range(64)), "video/mp4"),
+            "gif": (base64.b64decode("R0lGODlhAgACAIEAAP8AAAAAAAAAAAAAACH/C05FVFNDQVBFMi4wAwEAAAAh+QQAFAAAACwAAAAAAgACAAAIBgABCAQQEAAh+QQBFAABACwAAAAAAgACAIEAAP8AAAAAAAAAAAAIBgABCAQQEAA7"), "image/gif"),
+            "video": (base64.b64decode("GkXfo59ChoEBQveBAULygQRC84EIQoKEd2VibUKHgQJChYECGFOAZwEAAAAAAAJGEU2bdLpNu4tTq4QVSalmU6yBoU27i1OrhBZUrmtTrIHWTbuMU6uEElTDZ1OsggEjTbuMU6uEHFO7a1OsggIw7AEAAAAAAABZAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAVSalmsCrXsYMPQkBNgIxMYXZmNjEuNy4xMDNXQYxMYXZmNjEuNy4xMDNEiYhAj0AAAAAAABZUrmvIrgEAAAAAAAA/14EBc8WIxFiGaCHVZr6cgQAitZyDdW5kiIEAhoVWX1ZQOIOBASPjg4QO5rKA4JCwgRC6gRCagQJVsIRVuYEBElTDZ/tzc59jwIBnyJlFo4dFTkNPREVSRIeMTGF2ZjYxLjcuMTAzc3PWY8CLY8WIxFiGaCHVZr5nyKFFo4dFTkNPREVSRIeUTGF2YzYxLjE5LjEwMSBsaWJ2cHhnyKFFo4hEVVJBVElPTkSHkzAwOjAwOjAxLjAwMDAwMDAwMAAfQ7Z1QIfngQCjvYEAAIDwAgCdASoQABAAAEcIhYWIhYSIAgICdaoD+AP6Ag1NGAD+/W7z/+OZNzDE/45t//FhPA4oyP/xUQCjlYEA+gCxAQABEBAAGAAYWC/0AAgAAKOVgQH0ALEBAAEQEAAYABhYL/QACAAAo5WBAu4AsQEAARAQABgAGFgv9AAIAAAcU7trkbuPs4EAt4r3gQHxggGj8IED"), "video/webm"),
         }
         records = [
             {"id": ident, "attachment": {"media_type": kind,
@@ -118,6 +177,9 @@ def test_capture_and_playback_real_s3_protocol(monkeypatch):
             with pytest.raises(StorageError):
                 store.open_verified(row["storage_key"], "0" * 64, len(payload), mime)
 
+        if os.getenv("SAFESPHERE_RUN_BROWSER_TESTS") == "1":
+            browser_playback(client, outsider, rows)
+
         # A retained object is inaccessible once the DB retention deadline passes.
         with Session(engine) as db:
             db.execute(text("UPDATE comment_media SET retention_until=now()-interval '1 day' WHERE post_id=:p"), {"p": post})
@@ -134,3 +196,72 @@ def test_capture_and_playback_real_s3_protocol(monkeypatch):
     finally:
         client.close()
         outsider.close()
+
+
+def test_retirement_erases_only_verified_generation_on_real_s3(monkeypatch):
+    from botocore.exceptions import ClientError
+    from app.media_cleanup import process_asset
+    url = urlsplit(os.environ.get("DATABASE_URL", ""))
+    assert (url.hostname, url.username, url.path) == (
+        "localhost", "safesphere_media_ci", "/safesphere_media_ci"
+    ), "Refusing storage integration on a non-disposable database"
+    settings=get_settings().model_copy(update={
+        "comment_ingestion_enabled":True,
+        "media_storage_enabled":True,"media_cleanup_enabled":True,
+        "media_s3_endpoint":"http://127.0.0.1:9000","media_s3_allow_local_http":True,
+        "media_s3_bucket":"safesphere-retirement-ci","media_s3_access_key":"media-ci-access",
+        "media_s3_secret_key":"media-ci-secret-only","facebook_token_encryption_key":Fernet.generate_key().decode(),
+    })
+    monkeypatch.setattr(ingestion,"get_settings",lambda:settings)
+    monkeypatch.setattr(stored_media,"get_settings",lambda:settings)
+    engine=get_engine()
+    store=PrivateStorage(settings)
+    store.client.create_bucket(Bucket=store.bucket)
+    client,workspace=account()
+    try:
+        connection,post=fixture_page(workspace,settings)
+        with Session(engine) as db:
+            db.get(SocialConnection,connection).retention_days=1
+            db.commit()
+        payload=base64.b64decode("R0lGODlhAgACAIEAAP8AAAAAAAAAAAAAACH/C05FVFNDQVBFMi4wAwEAAAAh+QQAFAAAACwAAAAAAgACAAAIBgABCAQQEAAh+QQBFAABACwAAAAAAgACAIEAAP8AAAAAAAAAAAAIBgABCAQQEAA7")
+        sha=hashlib.sha256(payload).hexdigest()
+        records=[{"id":"retirement-one","attachment":{"media_type":"gif","source_url":"https://scontent.fbcdn.net/synthetic"}}]
+        monkeypatch.setattr(ingestion_worker,"fetch_comment_batch",lambda *a,**k:{"comments":records,"next_cursor":None})
+        @contextmanager
+        def download(source,kind):
+            with BytesIO(payload) as stream:
+                yield stream,sha,len(payload),"image/gif"
+        assert client.post("/ingestion/jobs",json={"post_ids":[str(post)]},headers={"Origin":ORIGIN}).status_code==202
+        assert ingestion_worker.process_one_page(engine,settings)
+        assert process_one_media(engine,settings,downloader=download)
+        with Session(engine) as db:
+            row=db.execute(text("""SELECT a.id,a.storage_key,m.id AS media_id FROM media_assets a JOIN comment_media m ON m.asset_id=a.id
+                WHERE a.workspace_id=:w AND a.connection_id=:c"""),{"w":workspace,"c":connection}).mappings().one()
+            old=dict(row)
+        # Provider must actually enforce the conditional deletion contract.
+        with pytest.raises(ClientError) as wrong:
+            store.client.delete_object(Bucket=store.bucket,Key=old["storage_key"],IfMatch='"00000000000000000000000000000000"')
+        assert wrong.value.response["ResponseMetadata"]["HTTPStatusCode"]==412
+        assert store._head(old["storage_key"]) is not None
+        assert process_asset(engine,settings,workspace,connection,old["id"])=="blocked"
+        with Session(engine) as db:
+            db.execute(text("UPDATE media_assets SET created_at=now()-interval '2 days' WHERE id=:a"),{"a":old["id"]})
+            db.execute(text("UPDATE comment_media SET retention_until=now()-interval '1 day' WHERE asset_id=:a"),{"a":old["id"]})
+            db.commit()
+        assert process_asset(engine,settings,workspace,connection,old["id"])=="retired"
+        assert store._head(old["storage_key"]) is None
+        assert client.get(f"/media/{old['media_id']}/content").status_code==404
+        saved=client.get(f"/ingestion/posts/{post}/comments").json()["comments"]
+        assert saved[0]["attachment"]["source_url"] is None
+        # New occurrence of identical permitted bytes uses a fresh key, not a retired one.
+        records.append({"id":"retirement-two","attachment":{"media_type":"gif","source_url":"https://scontent.fbcdn.net/synthetic2"}})
+        assert client.post("/ingestion/jobs",json={"post_ids":[str(post)]},headers={"Origin":ORIGIN}).status_code==202
+        assert ingestion_worker.process_one_page(engine,settings)
+        assert process_one_media(engine,settings,downloader=download)
+        with Session(engine) as db:
+            fresh=db.execute(text("""SELECT storage_key FROM media_assets
+                WHERE workspace_id=:w AND connection_id=:c AND status='ready'"""),
+                {"w":workspace,"c":connection}).scalar_one()
+        assert fresh!=old["storage_key"] and store._head(fresh) is not None
+    finally:
+        client.close()
