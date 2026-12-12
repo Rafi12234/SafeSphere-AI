@@ -3,6 +3,7 @@
 import React, { useState } from "react";
 import { useRouter } from "next/navigation";
 import { Building2, Link2, Moon, Sun, LogOut, CheckCircle2 } from "lucide-react";
+import { TelegramSettings } from "@/components/dashboard/TelegramSettings";
 import { AppShell } from "@/components/dashboard/AppShell";
 import { Button } from "@/components/ui/button";
 import { Card, CardHeader, CardTitle, CardDescription, CardContent } from "@/components/ui/card";
@@ -151,6 +152,8 @@ export default function SettingsPage() {
             )}
           </CardContent>
         </Card>
+
+        <TelegramSettings />
 
         {/* Theme Preferences */}
         <Card className="border bg-card shadow-xs">
