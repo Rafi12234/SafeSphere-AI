@@ -70,3 +70,6 @@ app.include_router(authors_router)
 app.include_router(webhook_router)
 
 app.include_router(media_router)
+
+from .analysis_api import router as analysis_router
+app.include_router(analysis_router)

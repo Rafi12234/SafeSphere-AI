@@ -23,13 +23,18 @@ from .webhooks import allowed, configured, valid_id
 
 ACTIVE = "'pending','running','retry','awaiting_analysis'"
 
-def _claim(engine,allow_analysis=False):
+def _claim(engine,allow_analysis=False,scope=None):
     owner=uuid4().hex
     with Session(engine) as db:
         try:
             row=db.execute(text("""SELECT e.id FROM webhook_events e
                 WHERE ((e.status IN ('pending','retry') AND e.available_at<=now())
                    OR (e.status='running' AND e.lease_until<now()))
+                  AND (CAST(:workspace AS uuid) IS NULL OR (e.workspace_id=CAST(:workspace AS uuid)
+                    AND e.connection_id=CAST(:connection AS uuid) AND e.post_id=CAST(:post AS uuid)
+                    AND EXISTS(SELECT 1 FROM analysis_runs sr WHERE sr.workspace_id=e.workspace_id
+                      AND sr.connection_id=e.connection_id AND sr.post_id=e.post_id AND sr.profile='real'
+                      AND sr.status='active' AND sr.monitor_enabled AND sr.budget_approved)))
                   AND NOT EXISTS (SELECT 1 FROM webhook_events other
                     WHERE other.post_id=e.post_id AND other.id<>e.id AND other.status='running')
                   AND NOT EXISTS (SELECT 1 FROM comment_ingestion_jobs j
@@ -38,7 +43,8 @@ def _claim(engine,allow_analysis=False):
                         AND EXISTS(SELECT 1 FROM analysis_runs r WHERE r.job_id=j.id AND r.status='active' AND r.monitor_enabled AND r.budget_approved)))
                   AND NOT EXISTS(SELECT 1 FROM analysis_runs r WHERE r.workspace_id=e.workspace_id AND r.post_id=e.post_id
                     AND r.status IN ('active','paused') AND NOT (:allow_analysis AND r.status='active' AND r.monitor_enabled AND r.budget_approved))
-                ORDER BY e.available_at,e.id LIMIT 1 FOR UPDATE OF e SKIP LOCKED"""),{"allow_analysis":allow_analysis}).scalar_one_or_none()
+                ORDER BY e.available_at,e.id LIMIT 1 FOR UPDATE OF e SKIP LOCKED"""),{"allow_analysis":allow_analysis,"workspace":scope[0] if scope else None,
+                    "connection":scope[1] if scope else None,"post":scope[2] if scope else None}).scalar_one_or_none()
             if row is None:
                 return None
             e=db.execute(text("""UPDATE webhook_events SET status='running',
@@ -121,10 +127,12 @@ def _commit(engine,e,record,credential,checkpoint,error=None,*,allow_analysis=Fa
                 _finish(db,e,"review","Comment scope conflict")
         db.commit()
 
-def process_one_event(engine,settings,*,allow_analysis=False):
+def process_one_event(engine,settings,*,allow_analysis=False,scope=None):
     if not (configured(settings) and settings.meta_gateway_enabled and settings.comment_ingestion_enabled):
         return False
-    e=_claim(engine,allow_analysis)
+    if scope is not None and not (allow_analysis and settings.ai_real_runs_enabled):
+        return False
+    e=_claim(engine,allow_analysis,scope)
     if e is None:
         return False
     credential=None
