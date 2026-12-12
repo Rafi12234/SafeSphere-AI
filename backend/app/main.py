@@ -82,3 +82,6 @@ app.include_router(evidence_router)
 
 from .policy_api import router as policy_router
 app.include_router(policy_router)
+
+from .reports_api import router as reports_router
+app.include_router(reports_router)

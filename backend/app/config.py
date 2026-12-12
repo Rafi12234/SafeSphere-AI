@@ -23,6 +23,7 @@ class Settings(BaseSettings):
     facebook_graph_version: str = "v27.0"
     facebook_token_encryption_key: str = ""
     ai_policy_enabled: bool = False
+    ai_a4_reports_enabled: bool = False
     ai_evidence_enabled: bool = False
     ai_incidents_enabled: bool = False
     ai_public_launch_enabled: bool = False

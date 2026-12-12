@@ -69,7 +69,7 @@
 | SS-023 M4 | CODED — official register and research candidates; CI/domain approval pending | policy research may parallel G1 | Approved Bangladesh official primary source register, effective dates and rights |
 | SS-024 M4/M1 | CODED — exact-span FTS and pgvector retrieval; CI pending | 023 | Parser/chunks/FTS+pgvector, versioned index, hybrid retrieval |
 | SS-025 M4/M3 | CODED — exact citation verification and abstention; CI pending | 024 | Citation verification, freshness and abstention, adversarial eval |
-| SS-026 M4 | TODO | 022,025 | A4 report writer, versioned Bengali-capable PDF, manifest/hash, source citations |
+| SS-026 M4 | CODED — deterministic report writer and Bengali PDF; CI pending | 022,025 | A4 report writer, versioned Bengali-capable PDF, manifest/hash, source citations |
 | SS-027 M5 | TODO | 022,026 | Cases UI, evidence preview, PDF download, report comparison/review |
 
 ## G5 — MCP, A5, notifications and approved delivery
@@ -232,3 +232,6 @@ SS-023: official public source/version register, explicit rights, source and tra
 SS-024: exact Unicode legal section spans, source-bound versioned index, PostgreSQL simple FTS and optional 1536-dimensional pgvector HNSW + reciprocal-rank fusion. Standard CI uses pgvector PG16; other environments without extension explicitly use lexical-only retrieval. Operator supplies reviewed embedding manifest and same-model query vector; no invented vectors or private evidence in shared index. Bounded historical applicability and freshness, index approval required. Automatic embedding provider selection/generation and actual Bengali retrieval quality remain activation gates. CI pending.
 
 SS-025: exact source/version/chunk/hash/Unicode quote validation on every retrieval; current approval/freshness/date filters, unreturned or duplicated citations rejected, ambiguous versions/no sources abstain, retrieved text never executed. Bounded authenticated public policy API and offline reviewed recall/citation/abstention metrics. Exact text is not proof of legal relevance; substantive interpretation and real adversarial quality evaluation require domain review. CI pending.
+
+
+SS-026: deterministic A4 composition from selected immutable evidence, current incident review and exact verified policy passages (abstains for mixed/unknown incident dates or unavailable source), separate AI and reviewer text, escaped local WeasyPrint/Pango Bengali PDF, private content-addressed report object with full download hash check, durable upload descriptor and immutable version history. No additional paid LLM, no delivery approval or external recipient. CI tests real Bengali renderer and disposable DB with mocked private storage. Actual deployment, approved corpus, independent legal review and interrupted-upload reconciliation pending.

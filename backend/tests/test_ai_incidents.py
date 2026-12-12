@@ -8,7 +8,7 @@ import pytest
 from sqlalchemy import text
 from sqlalchemy.orm import Session
 from cryptography.fernet import Fernet
-from app import ai_incidents,incidents_api,evidence_api
+from app import ai_incidents,incidents_api,evidence_api,reports_api,a4_reports
 from app.ai_results import digest,commit_result
 from app.ai_text import prepare_text_stage
 from app.ai_costs import reserve_call,mark_submitted,settle_usage
@@ -35,9 +35,10 @@ def test_group_scope_unknown_and_week():
 def test_incident_groups_current_receipts_and_review(monkeypatch):
     url=urlsplit(os.environ["DATABASE_URL"])
     assert url.hostname in ("localhost","127.0.0.1") and url.username=="safesphere_ci"
-    settings=get_settings().model_copy(update={"facebook_token_encryption_key":Fernet.generate_key().decode(),"ai_incidents_enabled":True,"ai_evidence_enabled":True})
+    settings=get_settings().model_copy(update={"facebook_token_encryption_key":Fernet.generate_key().decode(),"ai_incidents_enabled":True,"ai_evidence_enabled":True,"ai_a4_reports_enabled":True})
     monkeypatch.setattr(incidents_api,"get_settings",lambda:settings)
     monkeypatch.setattr(evidence_api,"get_settings",lambda:settings)
+    monkeypatch.setattr(reports_api,"get_settings",lambda:settings)
     client,w=account();other,ow=account()
     c,p=fixture_page(w,settings);p2=uuid4()
     engine=get_engine();now=datetime.now(timezone.utc)
@@ -114,6 +115,28 @@ def test_incident_groups_current_receipts_and_review(monkeypatch):
         snapshot=client.get("/evidence-cases/"+case).json()
         assert len(snapshot["items"])==2
         assert all(i["sha256"]==digest(i["manifest"]) for i in snapshot["items"])
+        from io import BytesIO
+        class FakeStore:
+            objects={}
+            def __init__(self,settings): pass
+            def put_verified(self,key,stream,sha,size,mime): self.objects[key]=stream.read()
+            def open_verified(self,key,sha,size,mime): return BytesIO(self.objects[key])
+        monkeypatch.setattr(a4_reports,"PrivateStorage",FakeStore)
+        monkeypatch.setattr(a4_reports,"storage_configured",lambda _:True)
+        monkeypatch.setattr(a4_reports,"render_pdf",lambda *args:b"%PDF-fixture\n%%EOF")
+        report_body={"request_id":str(uuid4()),"expected_revision":snapshot["case"]["revision"],"reviewer_note":"বাংলা fixture"}
+        response=client.post("/evidence-cases/"+case+"/reports",json=report_body,headers={"Origin":ORIGIN})
+        assert response.status_code==201,response.text
+        report=response.json()["id"]
+        assert response.json()["render_state"]=="ready"
+        assert client.post("/evidence-cases/"+case+"/reports",json=report_body,headers={"Origin":ORIGIN}).json()["id"]==report
+        endpoint="/evidence-cases/"+case+"/reports/"+report
+        assert other.get(endpoint).status_code==404
+        assert client.get(endpoint+"/pdf").content==b"%PDF-fixture\n%%EOF"
+        assert client.get(endpoint).json()["report_manifest"]["legal"]["status"].startswith("abstain")
+        second=client.post("/evidence-cases/"+case+"/reports",json={**report_body,"request_id":str(uuid4())},headers={"Origin":ORIGIN})
+        assert second.status_code==201,second.text
+        assert client.get(endpoint).json()["status"]=="superseded"
         # Duplicate queue delivery is idempotent; source edit invalidates the current evidence.
         comment=UUID(detail["evidence"][0]["comment_id"])
         with Session(engine) as db:
