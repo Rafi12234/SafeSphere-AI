@@ -76,19 +76,19 @@
 
 | Task / DRI | Status | Depends | Deliverable and exit |
 |---|---|---|---|
-| SS-028 M2/M4/M1 | CODED — typed read gateway #70 passed, explicit web draft/run tools added; CI pending | 012,021,025,026 | Three typed logical MCP servers; Social read tools may develop earlier after G1; scoped ACL, audit and injection tests |
-| SS-029 M4/M3 | CODED — approved paid/local reference turns #71 tested; routing and revision integration pending CI | 028 | A5 grounded copilot, bounded tools, revision proposals, no send capability |
-| SS-030 M2/M1 | CODED — verified Telegram link/inbox/outbox #72 merged, revision handoff pending CI | 029 | Telegram link/verified inbox, notification/feedback, safe deep links |
+| SS-028 M2/M4/M1 | CODED/TESTED #70/#73/#76 | 012,021,025,026 | Three typed logical MCP servers; Social read tools may develop earlier after G1; scoped ACL, audit and injection tests |
+| SS-029 M4/M3 | CODED/TESTED #71/#73/#76 | 028 | A5 grounded copilot, bounded tools, revision proposals, no send capability |
+| SS-030 M2/M1 | CODED/TESTED #72/#73; live bot pending | 029 | Telegram link/verified inbox, notification/feedback, safe deep links |
 | SS-031 M2/M1 | DEFERRED — owner chose Telegram only | 030 | WhatsApp Business integration subject to provider approval/templates/consent |
-| SS-032 M4/M5 | CODED — scoped multi-turn threads and exact proposal queue; CI pending | 026,029,030 | Multi-turn review and immutable new report versions |
-| SS-033 M1/M4 | CODED — exact manual export package/step-up approval; CI pending | 032 | Step-up exact package approval, audited manual export default, supported delivery only if verified official channel |
-| SS-034 M5 | CODED — exact approval, revoke, export and self-reported outcome UI; CI pending | 032,033 | Approval/revoke/receipt UI, distinguish sent vs accepted; negative tests |
+| SS-032 M4/M5 | CODED/TESTED #73 | 026,029,030 | Multi-turn review and immutable new report versions |
+| SS-033 M1/M4 | CODED/TESTED #74; manual export only | 032 | Step-up exact package approval, audited manual export default, supported delivery only if verified official channel |
+| SS-034 M5 | CODED/TESTED #75 | 032,033 | Approval/revoke/receipt UI, distinguish sent vs accepted; negative tests |
 
 ## G6 — Commercial readiness and release
 
 | Task / DRI | Status | Depends | Deliverable and exit |
 |---|---|---|---|
-| SS-035 M1 | TODO | 013,034 | Reconciled ledger, caps, invoice/correction/payment/tax review |
+| SS-035 M1 | CODED — unified actual/held ledger, cap and statement review/corrections; CI pending | 013,034 | Reconciled ledger, caps, invoice/correction/payment/tax review |
 | SS-036 M1/M5 | TODO | 035 | Billing UI per-agent totals, 30% markup, cap/actual vs estimate |
 | SS-037 M1/M2/M3 | TODO | 011,017 | Observability, alerts, recovery/backup restore, SLO measurements (instrument early) |
 | SS-038 M1/M2/M3/M5 | TODO | 047,049,037 | Full 100K/500K/1M + 10M aggregate synthetic, UI/DB/media/AI pipeline, fault and budget tests |
@@ -254,3 +254,5 @@ SS-033: immutable PDF-only manual package, exact report and attachment manifest 
 SS-034: version-specific exact package UI, fresh password/explicit consent, session-bound approval, hash-checked PDF download, revocation and distinct self-reported submission/acknowledgment. No external automatic delivery. CI pending.
 
 G5 follow-up: conservative Bengali/English read-only routing suggestion, recent scoped turns, deterministic grounded answer. Activation checklist G5_ACTIVATION.md. CI pending; live credentials and external review not performed.
+
+G5 final merge e125c1bc25a181a1e556ea401959a8c2a0c2e1bc, post-merge CI 48996479543 passed. SS-035 0034: unify existing distinct actual event and held reservation sources, owner step-up cap, manual statement discrepancy review and append-only commercial corrections, non-payable review statement. Cross-agent receipt identity enforced; no provider rates or payment/tax claims. CI pending.

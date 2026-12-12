@@ -102,3 +102,6 @@ app.include_router(mcp_actions_router)
 
 from .delivery_api import router as delivery_router
 app.include_router(delivery_router)
+
+from .billing_api import router as billing_router
+app.include_router(billing_router)

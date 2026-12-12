@@ -22,6 +22,7 @@ class Settings(BaseSettings):
     facebook_redirect_uri: str = "http://localhost:3000/api/facebook/callback"
     facebook_graph_version: str = "v27.0"
     facebook_token_encryption_key: str = ""
+    billing_enabled: bool = False
     ai_delivery_enabled: bool = False
     ai_revisions_enabled: bool = False
     telegram_enabled: bool = False
