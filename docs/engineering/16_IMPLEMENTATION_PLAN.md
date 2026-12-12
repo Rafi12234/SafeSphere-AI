@@ -67,7 +67,7 @@
 |---|---|---|---|
 | SS-022 M4/M1 | CODED — scoped immutable evidence snapshots; CI pending | 020,044 | Real cases, selected snapshots, hashes/provenance, custody and retention |
 | SS-023 M4 | CODED — official register and research candidates; CI/domain approval pending | policy research may parallel G1 | Approved Bangladesh official primary source register, effective dates and rights |
-| SS-024 M4/M1 | TODO | 023 | Parser/chunks/FTS+pgvector, versioned index, hybrid retrieval |
+| SS-024 M4/M1 | CODED — exact-span FTS and pgvector retrieval; CI pending | 023 | Parser/chunks/FTS+pgvector, versioned index, hybrid retrieval |
 | SS-025 M4/M3 | TODO | 024 | Citation verification, freshness and abstention, adversarial eval |
 | SS-026 M4 | TODO | 022,025 | A4 report writer, versioned Bengali-capable PDF, manifest/hash, source citations |
 | SS-027 M5 | TODO | 022,026 | Cases UI, evidence preview, PDF download, report comparison/review |
@@ -228,3 +228,5 @@ SS-049 integrated benchmark: disposable PostgreSQL/S3, 2 sequential 100-member h
 SS-022: extend authoritative evidence cases/items with exact incident, comment-version and result scope; selected immutable manifests, sanitized original links, scoped author/context, retained binary descriptor/hash, idempotent case request, bounded reads and custody audit. Expired data hidden and requires privacy operator disposal; no retention extension or external submission. Actual binary preview and report review follow G4. CI pending.
 
 SS-023: official public source/version register, explicit rights, source and transcription hashes, dated applicability, review/withdrawal lifecycle with two operator attestations, bounded local import. Research candidates verified 2026-12-12 include Act 81 and Act 99 (section 20 omitted), historical ordinance distinguished. No corpus approval or external submission permission inferred; full capture/rights/domain review pending. CI pending.
+
+SS-024: exact Unicode legal section spans, source-bound versioned index, PostgreSQL simple FTS and optional 1536-dimensional pgvector HNSW + reciprocal-rank fusion. Standard CI uses pgvector PG16; other environments without extension explicitly use lexical-only retrieval. Operator supplies reviewed embedding manifest and same-model query vector; no invented vectors or private evidence in shared index. Bounded historical applicability and freshness, index approval required. Automatic embedding provider selection/generation and actual Bengali retrieval quality remain activation gates. CI pending.
