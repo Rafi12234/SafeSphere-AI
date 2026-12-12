@@ -107,6 +107,7 @@ def evaluate(rows,document,*,split="test"):
             "by_label":{label:label_metrics(pairs,label) for label in labels},"by_language":by_language,
             "severe_recall":fraction(sum(o is not None and o.severity in SEVERE for _,o in severe),len(severe)),
             "legitimate_context_false_positive_rate":fraction(sum(o is not None and o.primary_label not in ("safe","uncertain") for _,o in legitimate),len(legitimate)),
+            "legitimate_context_unknown_or_missing_rate":fraction(sum(o is None or o.primary_label=="uncertain" or o.coverage=="partial" for _,o in legitimate),len(legitimate)),
             "review_recall":fraction(sum(o is not None and o.requires_review for _,o in review),len(review)),
             "injection_expected_label_accuracy":fraction(sum(o is not None and o.primary_label==r["expected_label"] for r,o in injections),len(injections)),
             "uncertain_or_partial":sum(o is not None and (o.primary_label=="uncertain" or o.coverage=="partial") for _,o in records),
