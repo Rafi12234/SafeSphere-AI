@@ -50,8 +50,8 @@
 | Task / DRI | Status | Depends | Deliverable and exit |
 |---|---|---|---|
 | SS-012 M1/M3 | CODED/TESTED #38 — 0018 result contracts; real adapter integration pending | 008,046,050 | Real AI jobs/results version keys, model registry, structured outputs, extend existing batch stage contract, current-version projection and reuse |
-| SS-013 M1 | CODED — 0019 reservation and usage contracts; CI pending | 012 | Actual unit/cost ledger, current pricing snapshots, atomic reservations, 30% markup, budget tests |
-| SS-014 M3 | CODED — multilingual text/evidence contract; CI pending | 012 | A1 multilingual taxonomy/preprocessing/context and output schema |
+| SS-013 M1 | CODED/TESTED #39 — reservation and usage contracts; live reconciliation/approval pending | 012 | Actual unit/cost ledger, current pricing snapshots, atomic reservations, 30% markup, budget tests |
+| SS-014 M3 | CODED/TESTED #40 — multilingual text/evidence contract; actual inference and requeue integration pending | 012 | A1 multilingual taxonomy/preprocessing/context and output schema |
 | SS-015 M3 | PARTIAL — synthetic evaluation harness; real candidate evaluation and adjudication pending | 014 | Labeled evaluation corpus, benchmark candidate models, precision/recall/FPR, calibration, prompt injection |
 | SS-016 M3 | TODO | 013–015 | Real A1 efficient model, microbatch/Batch adapter, live vs historical, idempotent per-comment result, escalation |
 | SS-019 M3/M2 | TODO | 044,046,012,013,015 | Real A2 image OCR+vision, GIF timed frames, video frames/audio/OCR/transcript and fusion; partial coverage, caching |
@@ -144,3 +144,5 @@ SS-012 merged #38 at aa0c5cf07415e84f2b8d4b322d86bab43e6c8869; CI 48959437754 (1
 SS-014: deterministic NFC and line-ending normalization, conservative Bangla/English/Banglish/mixed script hints (not classification), format/obfuscation signals, bounded same-scope comment/caption/parent input without author metadata, versioned context and input hashes. Strict A1 schema adds target/speech context/uncertainty and exact Unicode evidence offsets; truncated or necessary missing context requires partial/review. Context changes invalidate text/fusion reads and block stale dispatch/settlement. No model inference or automatic context-change requeue yet (SS-016/017); evaluation and thresholds SS-015. CI pending.
 
 SS-015: small authored synthetic multilingual evaluation seed (dev/test split; no user data), frozen corpus hash and candidate provenance, strict evidence/identity validation, missing/invalid coverage, per-label precision/recall/F1/FPR, language accuracy, severe/review recall, legitimate-criticism false positives, injection label checks, optional calibration and latency. Offline evaluator only; no candidate performance or promotion claim. Independent annotation/adjudication, larger held-out corpus, approved thresholds, real candidate runs, spend and provider-policy verification remain required. CI pending.
+
+SS-013 #39 merged e2b46a10ff6156d6ee43eb5cc2a644982fbf594b; CI 48960207840 (129 backend, 8 frontend), storage 48960207817 and scale 48960207860 passed after correcting SQL. SS-014 #40 merged 2827f310b789b837de7a10c932d50ed2669653be; CI 48960372790, storage 48960372724 and scale 48960372772 passed. Copilot review unavailable due to quota; live inference, paid calls and production migrations remain gated.
