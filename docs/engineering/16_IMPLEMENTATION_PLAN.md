@@ -54,11 +54,11 @@
 | SS-014 M3 | CODED/TESTED #40 — multilingual text/evidence contract; actual inference and requeue integration pending | 012 | A1 multilingual taxonomy/preprocessing/context and output schema |
 | SS-015 M3 | PARTIAL — evaluation harness and budgeted candidate CLI; real candidate execution/adjudication pending | 014 | Labeled evaluation corpus, benchmark candidate models, precision/recall/FPR, calibration, prompt injection |
 | SS-016 M3 | PARTIAL — gated online adapter; real evaluation, batch and live verification pending | 013–015 | Real A1 efficient model, microbatch/Batch adapter, live vs historical, idempotent per-comment result, escalation |
-| SS-019 M3/M2 | PARTIAL — gated visual adapter, scoped media workers and local fusion; independent OCR/ASR and live evaluation pending | 044,046,012,013,015 | Real A2 image OCR+vision, GIF timed frames, video frames/audio/OCR/transcript and fusion; partial coverage, caching |
+| SS-019 M3/M2 | CODED — visual adapter, fusion, independent local OCR/ASR; CI and approved model deployment/quality pending | 044,046,012,013,015 | Real A2 image OCR+vision, GIF timed frames, video frames/audio/OCR/transcript and fusion; partial coverage, caching |
 | SS-017 M1/M3 | CODED/TESTED #50 — approved run controls and scheduler; live integration and remaining AI dependencies pending | 013,016,019,050,051 | Integrate real one-click Start Analysis with sequential 100-record historical barrier and parallel modality pools; automatic bounded monitoring, budgets, latest-version fencing; no fictional results |
 | SS-018 M5 | CODED/TESTED #51 — real per-post launch, control and result interface; live verification pending | 017,048,051 | Real one-click analysis/results UI, simple progress, Pause/Resume/Stop monitoring, current edited result, cost/coverage, separate demo |
-| SS-020 M3/M4 | CODED — real incident projection and review API; CI pending | 016,019 | A3 incremental scoped grouping, review state and evidence links, no name-only inference |
-| SS-021 M5 | CODED — real incident and evidence review UI; CI/live verification pending | 018,020 | Real finding/incident/media review UI, corrections and safe disclosure |
+| SS-020 M3/M4 | CODED/TESTED #52 — real incident projection and review API; live verification pending | 016,019 | A3 incremental scoped grouping, review state and evidence links, no name-only inference |
+| SS-021 M5 | CODED/TESTED #53 — real incident and evidence review UI; live verification pending | 018,020 | Real finding/incident/media review UI, corrections and safe disclosure |
 | SS-049 M3/M1 | PARTIAL — offline adapter/decoder throughput and cost scenario; real sample and integrated load pending | 016,019,017 | AI throughput and unit-cost benchmark via mocks and approved real sample, sequential barrier bottleneck and batch quality; 1M budget scenario |
 
 ## G4 — Evidence, Bangladesh RAG and reports
@@ -204,3 +204,6 @@ SS-021: real Cases screen uses selected authorized Page and bounded incident/evi
 
 
 SS-049 offline adapter/decoder throughput harness: generated PNG/GIF/MP4, actual bounded A1/A2 request/response validation and mock HTTP usage, independent bounded pools and a simulated sequential page barrier, per-pool wall and p95, throughput and 1M same-fixture projection. Explicit supplied price scenario with Decimal accounting; never default vendor rates. Tests exercise one full page, not actual paid inference or persisted end-to-end throughput. Existing SS-047 measures actual DB/persisted synthetic barrier separately. Real provider sample, mixed fusion/microbatch quality and concurrent DB+decoder benchmark remain pending. CI pending.
+
+
+SS-019 independent media signals: bounded Tesseract English/Bengali OCR on verified sampled frames (dedup by frame hash), local whisper.cpp speech transcription of bounded extracted WAV with reviewed SHA-256 weights, timestamp/size validation, fail-closed partial coverage, independent unverified machine readings in prompt and persisted manifest. No new provider cost, no runtime weight downloads. Optional isolated deployment requires installed OCR/ASR and reviewed model weights; actual ASR quality/weight smoke remains external. New prompt/extractor revisions require fresh model approval. CI includes real generated-image OCR and mocked ASR contract. No production activation. CI pending.
