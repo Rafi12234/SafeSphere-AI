@@ -19,3 +19,7 @@ node_modules/
 .idea/
 .DS_Store
 Thumbs.db
+
+# Local synthetic provider evaluation artifacts and operator config
+backend/eval_runs/
+backend/benchmarks/a1_evaluation_config.local.json
