@@ -333,7 +333,10 @@ def _complete_item(engine,g,row,record,provider_status):
         with Session(engine) as db:
             linked=db.execute(text("SELECT EXISTS(SELECT 1 FROM ai_stage_result_links WHERE task_id=:id AND cost_event_id=:event)"),
                 {"id":row["task_id"],"event":event}).scalar_one()
-        return "completed" if linked else "stale"
+        if linked:
+            return "completed"
+        settle_task(engine,row["task_id"],row["lease_owner"],success=False,retryable=False)
+        return "stale"
     ident,prepared=pair
     try:
         if envelope.get("status_code")==200:
@@ -373,10 +376,13 @@ def poll_one(engine,settings,workspace=None,job=None,*,client_factory=None):
             with Session(engine) as db:
                 cancel=db.execute(text("""SELECT (r.status='stopped' OR aa.revoked_at IS NOT NULL OR ta.revoked_at IS NOT NULL
                     OR aa.expires_at<=now() OR ta.expires_at<=now() OR c.status<>'connected'
+                    OR ma.revoked_at IS NOT NULL OR ma.expires_at<=now() OR wm.role<>'owner' OR wm.status<>'active'
                     OR c.capabilities->>'selected' IS DISTINCT FROM 'true')
                     FROM ai_async_batches b JOIN analysis_runs r ON r.job_id=b.job_id
                     JOIN ai_a1_async_batch_approvals aa ON aa.id=b.approval_id
                     JOIN ai_text_transfer_approvals ta ON ta.id=aa.transfer_id
+                    JOIN ai_a1_model_approvals ma ON ma.id=aa.approval_id
+                    JOIN workspace_memberships wm ON wm.workspace_id=ta.workspace_id AND wm.user_id=ta.approved_by
                     JOIN social_connections c ON c.id=b.connection_id WHERE b.id=:g"""),{"g":g["id"]}).scalar_one()
                 if cancel and not g["cancel_requested_at"]:
                     db.execute(text("UPDATE ai_async_batches SET cancel_requested_at=now() WHERE id=:g AND poll_owner=:owner"),
