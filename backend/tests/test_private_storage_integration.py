@@ -180,10 +180,43 @@ def test_capture_and_playback_real_s3_protocol(monkeypatch):
         if os.getenv("SAFESPHERE_RUN_BROWSER_TESTS") == "1":
             browser_playback(client, outsider, rows)
 
+        # A2 input preparation: explicit internal real-profile fixture, no AI
+        # request. It reads only authorized exact-version retained assets.
+        from datetime import datetime,timezone
+        from app.ai_media_input import prepare_media_source,current_source
+        from app.ai_results import digest
+        from app.batch_boundary import insert_batch
+        from app.models import CommentIngestionJob
+        from app.processing_queue import claim_task
+        with Session(engine) as db:
+            members=db.execute(text("""SELECT v.comment_id,v.version,v.snapshot
+                FROM comment_versions v JOIN comment_media m ON m.comment_id=v.comment_id
+                AND m.content_version=v.version WHERE m.post_id=:p AND m.capture_status='ready'
+                ORDER BY v.comment_id"""),{"p":post}).all()
+            job=CommentIngestionJob(workspace_id=workspace,connection_id=connection,post_id=post,
+                execution_kind="analysis",sync_mode="history",status="awaiting_analysis",pages_fetched=1)
+            db.add(job);db.flush()
+            db.execute(text("""INSERT INTO analysis_runs(job_id,workspace_id,connection_id,post_id,profile,
+                configuration_key,status,budget_approved) VALUES(:j,:w,:c,:p,'real',:key,'active',true)"""),
+                {"j":job.id,"w":workspace,"c":connection,"p":post,"key":digest("offline-a2-fixture")})
+            insert_batch(db,job,[tuple(m) for m in members],datetime.now(timezone.utc),lane="history",page_number=1)
+            db.commit()
+        tasks=[]
+        for kind in ("image","gif","video"):
+            task=claim_task(engine,kind,workspace_id=workspace,real_only=True)
+            assert task is not None
+            tasks.append(task)
+            assert current_source(engine,task["id"],"wrong-owner") is None
+            with prepare_media_source(engine,settings,task["id"],task["lease_owner"]) as (source,stream):
+                assert source.kind==kind and stream.read()==payloads[kind][0]
         # A retained object is inaccessible once the DB retention deadline passes.
         with Session(engine) as db:
             db.execute(text("UPDATE comment_media SET retention_until=now()-interval '1 day' WHERE post_id=:p"), {"p": post})
             db.commit()
+        for task in tasks:
+            with pytest.raises(StorageError):
+                with prepare_media_source(engine,settings,task["id"],task["lease_owner"]):
+                    pytest.fail("Expired media input")
         for row in rows:
             assert client.get(f"/media/{row['id']}/content").status_code == 404
         saved = client.get(f"/ingestion/posts/{post}/comments").json()["comments"]
