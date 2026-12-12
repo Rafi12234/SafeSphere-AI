@@ -177,6 +177,8 @@ def settle_usage(engine,workspace,reservation_id,*,provider_request_id,actual_un
         row=_lock_reservation(db,reservation_id,workspace)
         if not row:
             return None
+        if db.execute(text("SELECT EXISTS(SELECT 1 FROM ai_microbatch_items WHERE reservation_id=:id)"),{"id":reservation_id}).scalar_one():
+            raise ValueError("Shared call must be reconciled atomically")
         if row["status"]=="settled":
             existing=db.execute(text("SELECT id,units,provider_request_id FROM ai_cost_events WHERE reservation_id=:id"),
                                 {"id":reservation_id}).mappings().one()

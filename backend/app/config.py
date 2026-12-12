@@ -37,6 +37,7 @@ class Settings(BaseSettings):
     ai_a2_enabled: bool = False
     ai_a2_data_transfer_approved: bool = False
     ai_a2_decoder_isolation_approved: bool = False  # Reviewed deployment, not automatic sandbox.
+    ai_a1_microbatch_size: int = Field(default=1,ge=1,le=25)
     ai_a1_enabled: bool = False  # Separate explicit evaluation/activation gate.
     ai_a1_data_transfer_approved: bool = False  # Also requires scoped owner approval.
     ai_openai_api_key: str = Field(default="", repr=False, exclude=True,
