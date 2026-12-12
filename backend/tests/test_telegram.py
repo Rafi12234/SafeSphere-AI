@@ -9,8 +9,8 @@ from app import telegram,telegram_api
 from app.config import get_settings
 from app.db import get_engine
 from test_ingestion_integration import account,fixture_page,ORIGIN
-def event(i,chat,body,**extra):
-    return {"update_id":i,"message":{"date":int(datetime.now(timezone.utc).timestamp()),"chat":{"type":"private","id":chat},"from":{"id":chat,"is_bot":False},"text":body,**extra}}
+def event(i,chat_id,body,**extra):
+    return {"update_id":i,"message":{"date":int(datetime.now(timezone.utc).timestamp()),"chat":{"type":"private","id":chat_id},"from":{"id":chat_id,"is_bot":False},"text":body,**extra}}
 def test_parse_private_only_no_approval():
     assert telegram.parse_update(event(1,100,"/status"))[2]=="status"
     assert telegram.parse_update(event(1,100,"approve report")) is None
