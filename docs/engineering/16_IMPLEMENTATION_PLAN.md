@@ -51,7 +51,7 @@
 |---|---|---|---|
 | SS-012 M1/M3 | CODED/TESTED #38 — 0018 result contracts; real adapter integration pending | 008,046,050 | Real AI jobs/results version keys, model registry, structured outputs, extend existing batch stage contract, current-version projection and reuse |
 | SS-013 M1 | CODED — 0019 reservation and usage contracts; CI pending | 012 | Actual unit/cost ledger, current pricing snapshots, atomic reservations, 30% markup, budget tests |
-| SS-014 M3 | TODO | 012 | A1 multilingual taxonomy/preprocessing/context and output schema |
+| SS-014 M3 | CODED — multilingual text/evidence contract; CI pending | 012 | A1 multilingual taxonomy/preprocessing/context and output schema |
 | SS-015 M3 | TODO | 014 | Labeled evaluation corpus, benchmark candidate models, precision/recall/FPR, calibration, prompt injection |
 | SS-016 M3 | TODO | 013–015 | Real A1 efficient model, microbatch/Batch adapter, live vs historical, idempotent per-comment result, escalation |
 | SS-019 M3/M2 | TODO | 044,046,012,013,015 | Real A2 image OCR+vision, GIF timed frames, video frames/audio/OCR/transcript and fusion; partial coverage, caching |
@@ -140,3 +140,5 @@ SS-012 0018: immutable verified model revision records (no seeded model or price
 SS-013 0019: immutable versioned USD price snapshots and actual usage events, exact Decimal per-unit calculations, eligible 30% markup, atomic workspace/run maximum-charge reservations, dispatch latch, stale/ambiguous request reconciliation and scoped actual-cost receipt for fresh model results. Reuse needs no new cost event. Actual usage can exceed the estimate and is recorded rather than suppressed; run budget gate blocks further work. No default provider rates, real charges or payment/approval UI; tests use synthetic rates only. Live provider reconciliation, correction ledger, external price verification and real authorization/launch integration remain required. CI pending.
 
 SS-012 merged #38 at aa0c5cf07415e84f2b8d4b322d86bab43e6c8869; CI 48959437754 (128 backend, 8 frontend), storage 48959437764 (2 tests) and scale 48959437738 (zero threshold misses) passed. Independent Copilot review unavailable; production schema/AI remain disabled.
+
+SS-014: deterministic NFC and line-ending normalization, conservative Bangla/English/Banglish/mixed script hints (not classification), format/obfuscation signals, bounded same-scope comment/caption/parent input without author metadata, versioned context and input hashes. Strict A1 schema adds target/speech context/uncertainty and exact Unicode evidence offsets; truncated or necessary missing context requires partial/review. Context changes invalidate text/fusion reads and block stale dispatch/settlement. No model inference or automatic context-change requeue yet (SS-016/017); evaluation and thresholds SS-015. CI pending.

@@ -92,7 +92,14 @@ def prepare_stage(engine,task_id,owner,*,input_hash,context_hash):
     """Fenced read-only identity; it is not permission to spend money."""
     with Session(engine) as db:
         row=_lock_task(db,task_id,owner)
-        return _identity(db,row,input_hash,context_hash) if row and row["batch_id"] else None
+        if not row or not row["batch_id"]:
+            return None
+        if row["pool"]=="text":
+            from .ai_text import load_text_input
+            prepared=load_text_input(db,row,lock=True)
+            if prepared is None or (prepared.input_hash,prepared.context_hash)!=(input_hash,context_hash):
+                return None
+        return _identity(db,row,input_hash,context_hash)
 
 def _params(row,ident):
     return {**row,"model":ident.model_revision_id,"config":ident.configuration_key,
@@ -118,7 +125,12 @@ def commit_result(engine,identity,owner,output,*,cost_event_id):
     closed. The matching settled usage receipt is required; already incurred cost may
     remain recorded even when the result itself is stale.
     """
-    payload=StageOutput.model_validate(output).model_dump(mode="json")
+    if identity.stage=="text":
+        from .ai_text import TextStageOutput
+        validated=TextStageOutput.model_validate(output)
+    else:
+        validated=StageOutput.model_validate(output)
+    payload=validated.model_dump(mode="json")
     if (UUID(payload["comment_id"]),payload["content_version"],payload["stage"])!=(identity.comment_id,identity.content_version,identity.stage):
         raise ValueError("Mismatched result identity")
     outcome="succeeded" if payload["coverage"]=="complete" else "partial"
@@ -127,6 +139,12 @@ def commit_result(engine,identity,owner,output,*,cost_event_id):
         nonlocal written
         if _identity(db,row,identity.input_hash,identity.context_hash,completion=True)!=identity:
             raise ValueError("Stage identity changed")
+        if row["pool"]=="text":
+            from .ai_text import load_text_input,validate_against_input
+            prepared=load_text_input(db,row,lock=True)
+            if prepared is None or (prepared.input_hash,prepared.context_hash)!=(identity.input_hash,identity.context_hash):
+                raise ValueError("Text context changed; result cannot become current")
+            validate_against_input(validated,prepared)
         if not db.execute(text("""SELECT EXISTS(SELECT 1 FROM ai_cost_events e
             JOIN ai_cost_reservations r ON r.id=e.reservation_id
             JOIN ai_price_catalog p ON p.id=r.price_id
@@ -161,6 +179,11 @@ def reuse_result(engine,identity,owner):
         nonlocal written
         if _identity(db,row,identity.input_hash,identity.context_hash)!=identity:
             raise CacheMiss()
+        if row["pool"]=="text":
+            from .ai_text import load_text_input
+            prepared=load_text_input(db,row,lock=True)
+            if prepared is None or (prepared.input_hash,prepared.context_hash)!=(identity.input_hash,identity.context_hash):
+                raise CacheMiss()
         existing=_existing(db,_params(row,identity))
         if existing is None or existing["outcome"]!="succeeded":
             raise CacheMiss()
@@ -177,7 +200,7 @@ def current_results(db,workspace,connection,post,job,comment):
     ws=db.get(Workspace,workspace)
     if ws is None or ws.status!="active" or not _authorized(db.get(SocialConnection,connection),workspace):
         return []
-    rows=db.execute(text("""SELECT a.stage,a.payload,a.outcome,l.reused,a.model_revision_id,a.created_at
+    rows=db.execute(text("""SELECT a.stage,a.payload,a.outcome,l.reused,a.model_revision_id,a.created_at,a.input_hash,a.context_hash,cur.content_version
         FROM analysis_run_current cur JOIN analysis_runs r ON r.job_id=cur.job_id
         JOIN social_comments c ON c.id=cur.comment_id AND c.current_version=cur.content_version
         JOIN ai_stage_result_links l ON l.batch_id=cur.owner_batch_id AND l.comment_id=cur.comment_id
@@ -186,4 +209,12 @@ def current_results(db,workspace,connection,post,job,comment):
         WHERE cur.job_id=:j AND cur.workspace_id=:w AND cur.connection_id=:c AND cur.post_id=:p
           AND cur.comment_id=:id AND r.profile='real' AND c.source_status='available' AND NOT c.is_demo
         ORDER BY a.stage"""),{"j":job,"w":workspace,"c":connection,"p":post,"id":comment}).mappings().all()
-    return [dict(row) for row in rows]
+    text_row=next((row for row in rows if row["stage"]=="text"),None)
+    stale_text=False
+    if text_row:
+        from .ai_text import load_text_input
+        prepared=load_text_input(db,{"workspace_id":workspace,"connection_id":connection,"post_id":post,
+                                     "comment_id":comment,"content_version":text_row["content_version"]})
+        stale_text=prepared is None or (prepared.input_hash,prepared.context_hash)!=(text_row["input_hash"],text_row["context_hash"])
+    return [{k:v for k,v in row.items() if k not in ("input_hash","context_hash","content_version")}
+            for row in rows if not (stale_text and row["stage"] in ("text","fusion"))]

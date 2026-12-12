@@ -10,6 +10,7 @@ from sqlalchemy import text,select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 from app.ai_results import StageOutput,prepare_stage,commit_result,reuse_result,current_results,digest
+from app.ai_text import TextStageOutput,prepare_text_stage,build_input,validate_against_input
 from app.ai_costs import reserve_call,mark_submitted,mark_ambiguous,settle_usage,release_unsubmitted,calculate
 from decimal import Decimal
 from concurrent.futures import ThreadPoolExecutor
@@ -25,16 +26,17 @@ from test_ingestion_integration import account,fixture_page
 def output(comment,version,stage="text",**changes):
     return {"comment_id":str(comment),"content_version":version,"stage":stage,"language":"bn",
             "primary_label":"safe","labels":["safe"],"severity":"none","explanation":"Synthetic contract fixture",
-            "coverage":"complete","requires_review":False,**changes}
+            "coverage":"complete","requires_review":False,"target_type":"none","speech_context":"neutral",
+            "uncertainty":"low","context_required":False,"evidence_spans":[],**changes}
 
 def test_strict_stage_output():
     comment=uuid4()
-    assert StageOutput.model_validate(output(comment,1)).coverage=="complete"
+    assert TextStageOutput.model_validate(output(comment,1)).coverage=="complete"
     for changes in ({"unknown":True},{"content_version":"1"},{"comment_id":"bad"},{"coverage":"partial"},
                     {"labels":["safe","safe"]},{"primary_label":"threat"},{"severity":"critical"},
                     {"primary_label":"uncertain","labels":["uncertain"]}):
         with pytest.raises(ValueError):
-            StageOutput.model_validate(output(comment,1,**changes))
+            TextStageOutput.model_validate(output(comment,1,**changes))
     assert digest({"a":1,"b":2})==digest({"b":2,"a":1})
     assert digest("a")!=digest("b")
 
@@ -82,7 +84,8 @@ def test_real_result_scope_reuse_fences_and_barrier():
         assert task is not None
         return task
     def prepare(task,context="context"):
-        return prepare_stage(engine,task["id"],task["lease_owner"],input_hash=digest("prepared"),context_hash=digest(context))
+        prepared=prepare_text_stage(engine,task["id"],task["lease_owner"])
+        return prepared[0] if prepared else None
     def metered(task,identity):
         rid=reserve_call(engine,identity,task["lease_owner"],price_id=price,max_units={"input_tokens":10})
         assert rid
@@ -185,6 +188,35 @@ def test_real_result_scope_reuse_fences_and_barrier():
         assert tuple(totals)==(Decimal(0),Decimal("0.260"))
         assert db.execute(text("""SELECT count(*) FROM ai_cost_events e JOIN ai_cost_reservations r ON r.id=e.reservation_id
             WHERE r.workspace_id=:w"""),{"w":w}).scalar_one()==4
+    # A caption change invalidates current contextual results without
+    # inventing a new source comment version.
+    from app.models import SocialPost
+    with Session(engine) as db:
+        db.get(SocialPost,p).caption="Changed context"
+        db.commit()
+    assert view(j5)==[]
+    j6,_=run(newer)
+    task=claimed();identity6=prepare(task)
+    assert identity6.reuse_key!=identity5.reuse_key
+    assert not reuse_result(engine,identity6,task["lease_owner"])
+    rid=reserve_call(engine,identity6,task["lease_owner"],price_id=price,max_units={"input_tokens":10},call_key="context-probe")
+    assert rid
+    with Session(engine) as db:
+        db.get(SocialPost,p).caption="Second context change"
+        db.commit()
+    assert not mark_submitted(engine,identity6,task["lease_owner"],rid)
+    assert release_unsubmitted(engine,w,rid)
+    fresh=prepare(task)
+    assert fresh.context_hash!=identity6.context_hash
+    event=metered(task,fresh)
+    with Session(engine) as db:
+        db.get(SocialPost,p).caption="Third context change"
+        db.commit()
+    with pytest.raises(ValueError,match="Text context changed"):
+        commit_result(engine,fresh,task["lease_owner"],output(comment,version+1),cost_event_id=event)
+    assert not view(j6)
+    assert settle_task(engine,task["id"],task["lease_owner"],success=False,retryable=False)
+    assert reconcile_run(engine,j6)==1
     client.close();other.close()
 
 def test_exact_decimal_and_markup():
