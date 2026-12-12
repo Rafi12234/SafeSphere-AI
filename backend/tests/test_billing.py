@@ -22,8 +22,8 @@ def test_billing_cap_review_correction_and_isolation(monkeypatch):
         assert snap["reconciled"] and snap["budget"]["cap_usd"]=="10" and not snap["payment_enabled"]
         assert other.get("/billing/summary").json()["budget"] is None
         review={"request_id":str(uuid4()),"password":cap["password"],"start":"2026-01-01","end":"2027-01-01","provider":"openai","statement_direct_usd":"1.25","statement_sha256":"a"*64,"note":"Synthetic review"}
-        s=c.post("/billing/reviews",json=review,headers=h);assert s.status_code==200,s.text
-        adjust={"request_id":str(uuid4()),"password":cap["password"],"statement_review_id":s.json()["id"],"amount_usd":"1.25","direction":"credit","reason":"Fixture correction"}
+        recorded=c.post("/billing/reviews",json=review,headers=h);assert recorded.status_code==200,recorded.text
+        adjust={"request_id":str(uuid4()),"password":cap["password"],"statement_review_id":recorded.json()["id"],"amount_usd":"1.25","direction":"credit","reason":"Fixture correction"}
         assert other.post("/billing/adjustments",json=adjust,headers=h).status_code==404
         a=c.post("/billing/adjustments",json=adjust,headers=h);assert a.status_code==200,a.text
         assert c.get("/billing/summary").json()["adjustments_usd"]=="-1.25"
