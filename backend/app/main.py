@@ -115,8 +115,10 @@ from .billing_api import router as billing_router
 app.include_router(billing_router)
 
 @app.get('/health/latency')
-def latency(request:Request,db:Session=Depends(get_db)):
-    from .facebook import _workspace_context
-    if not get_settings().ops_enabled:raise HTTPException(404,'Metrics disabled')
-    _workspace_context(request,db,manage=True)
+def latency(request:Request):
+    from hmac import compare_digest
+    s=get_settings()
+    token=request.headers.get("X-SafeSphere-Ops-Token","")
+    if not s.ops_enabled or len(s.ops_metrics_token)<32 or not compare_digest(token.encode(),s.ops_metrics_token.encode()):
+        raise HTTPException(404,"Metrics unavailable")
     return ops.api_snapshot()

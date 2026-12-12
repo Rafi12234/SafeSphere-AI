@@ -28,3 +28,13 @@ def test_operator_sample_and_heartbeat(monkeypatch):
         db.execute(text("UPDATE ops_worker_heartbeats SET updated_at=now()-interval '1 day' WHERE instance_id=:id"),{"id":ops.INSTANCE});db.commit()
         result=ops.sample(db,s)
         assert "worker_missing_or_error:a4" in result["alerts"]
+
+def test_metrics_never_available_to_ordinary_session(monkeypatch):
+    from fastapi.testclient import TestClient
+    from app import main
+    s=get_settings().model_copy(update={"ops_enabled":True,"ops_metrics_token":"fixture-operator-token-"+"x"*32})
+    monkeypatch.setattr(main,"get_settings",lambda:s)
+    with TestClient(main.app) as c:
+        assert c.get("/health/latency").status_code==404
+        assert c.get("/health/latency",headers={"X-SafeSphere-Ops-Token":"wrong"}).status_code==404
+        assert c.get("/health/latency",headers={"X-SafeSphere-Ops-Token":s.ops_metrics_token}).status_code==200
