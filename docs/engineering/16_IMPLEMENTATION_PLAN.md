@@ -82,7 +82,7 @@
 | SS-031 M2/M1 | DEFERRED — owner chose Telegram only | 030 | WhatsApp Business integration subject to provider approval/templates/consent |
 | SS-032 M4/M5 | CODED — scoped multi-turn threads and exact proposal queue; CI pending | 026,029,030 | Multi-turn review and immutable new report versions |
 | SS-033 M1/M4 | CODED — exact manual export package/step-up approval; CI pending | 032 | Step-up exact package approval, audited manual export default, supported delivery only if verified official channel |
-| SS-034 M5 | TODO | 032,033 | Approval/revoke/receipt UI, distinguish sent vs accepted; negative tests |
+| SS-034 M5 | CODED — exact approval, revoke, export and self-reported outcome UI; CI pending | 032,033 | Approval/revoke/receipt UI, distinguish sent vs accepted; negative tests |
 
 ## G6 — Commercial readiness and release
 
@@ -250,3 +250,5 @@ SS-030 first slice: two-step one-use web/Telegram private-chat binding, secret-v
 SS-032: exact base report and case revision, bounded web/Telegram/A5 feedback, editable deterministic draft proposal, exact proposal hash confirmation, atomic A4 queue and immutable superseding version. Explicit web-confirmed MCP action catalog delegates to existing scoped analysis/report services; no action access from A5. CI pending.
 
 SS-033: immutable PDF-only manual package, exact report and attachment manifest hashes, intended unverified recipient label, internally reviewed latest report, password step-up with attempt cap, session-bound expiring consent/revocation, verified private bytes and idempotent export receipt, distinct user-reported submission/acknowledgment. No official channel automation; no claims of provider acceptance. CI pending.
+
+SS-034: version-specific exact package UI, fresh password/explicit consent, session-bound approval, hash-checked PDF download, revocation and distinct self-reported submission/acknowledgment. No external automatic delivery. CI pending.

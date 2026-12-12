@@ -216,3 +216,5 @@ SS-030 first slice: Telegram only, two-step private linking, webhook authenticat
 SS-032: bounded report revision threads with immutable base, exact scoped feedback, editable proposal hash and atomic new A4 job. Web-only MCP action catalog separated from A5 read-only execution. CI pending.
 
 SS-033: exact manual PDF package and password step-up, session-bound expiring consent, revocation and append-only export/self-reported receipts. No provider or official delivery integration; manual export remains default. CI pending.
+
+SS-034: web package preview, step-up confirmation, revocation, browser hash verification and export history; self-reported outcomes explicitly distinguished from provider receipt. UI state tests added. CI pending.
