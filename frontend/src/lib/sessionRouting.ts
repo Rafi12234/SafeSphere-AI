@@ -1,5 +1,5 @@
 // Cookie presence is a routing hint, never proof of authentication.
-const PROTECTED = ["/dashboard", "/posts", "/scans", "/cases", "/reports", "/copilot", "/settings"];
+const PROTECTED = ["/dashboard", "/posts", "/scans", "/cases", "/reports", "/copilot", "/billing", "/settings"];
 
 export function isProtectedPath(pathname: string): boolean {
   return PROTECTED.some((prefix) => pathname === prefix || pathname.startsWith(prefix + "/"));
