@@ -10,6 +10,7 @@ type Ready={ready:boolean;can_manage:boolean;monitor_available:boolean;message:s
 type Run={status:string;can_manage:boolean;budget:{cap_usd:string;reserved_usd:string;spent_usd:string}|null};
 type Assessment={stage:string;outcome:string;reused:boolean;payload:{
   primary_label:string;labels:string[];severity:string;explanation:string;coverage:string;requires_review:boolean;
+  escalation?:{status:string;primary:{primary_label:string;severity:string;explanation:string};stronger?:{primary_label:string;severity:string;explanation:string}};
   evidence_spans?:{start:number;end:number;quote:string}[];
   observations?:{frame_index:number;observation:string;visible_text:string}[];
   media_manifest?:{coverage:string;timestamp_kind:string;asr_status:string;ocr_status?:string;ocr?:{frame_index:number;timestamp_ms:number|null;text:string}[];transcript?:{start_ms:number;end_ms:number;text:string}[];frames:{index:number;timestamp_ms:number|null}[]};
@@ -65,6 +66,7 @@ export function CommentAssessment({jobId,commentId,version}:{jobId:string;commen
         {current.results.map(item=><div key={item.stage} className="rounded border p-2 text-xs space-y-1">
           <p className="font-medium">{item.stage} · {item.payload.primary_label.replaceAll("_"," ")} · {item.payload.severity}{item.reused?" · reused":""}</p>
           <p>{item.payload.explanation}</p>
+          {item.payload.escalation&&<div className="border-l pl-2 space-y-1"><p>Stronger-model review: {item.payload.escalation.status.replaceAll("_"," ")}</p><p>Initial: {item.payload.escalation.primary.primary_label} · {item.payload.escalation.primary.severity} — {item.payload.escalation.primary.explanation}</p>{item.payload.escalation.stronger&&<p>Independent second assessment: {item.payload.escalation.stronger.primary_label} · {item.payload.escalation.stronger.severity} — {item.payload.escalation.stronger.explanation}</p>}</div>}
           <p>{item.payload.coverage} coverage{item.payload.requires_review?" · human review required":""}</p>
           {item.payload.evidence_spans?.map(span=><p key={span.start} className="border-l pl-2 whitespace-pre-wrap">{span.quote}</p>)}
           {item.payload.observations?.map(obs=><p key={obs.frame_index}>Frame {obs.frame_index}: {obs.observation}{obs.visible_text?" · Model-read text (unverified): "+obs.visible_text:""}</p>)}

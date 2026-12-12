@@ -103,7 +103,14 @@ def start_run(engine,settings,workspace,post,actor,*,models,cap_usd,monitor=Fals
         if monitor and not _monitor_ready(db,settings,workspace,conn.id,post):
             raise ValueError("Approved webhook subscription required for monitoring")
         configs=[_model_config(db,workspace,conn.id,stage,models[stage]) for stage in STAGES]
-        key=digest([[x["stage"],str(x["model"]),x["prompt"],x["policy"],x["extractor"]] for x in configs])
+        escalation=None
+        if settings.ai_a1_escalation_enabled:
+            from .a1_escalation import route_for_start
+            escalation=route_for_start(db,workspace,conn.id,models["text"])
+            if escalation is None:
+                raise ValueError("Approved stronger-model route required")
+        base_config=[[x["stage"],str(x["model"]),x["prompt"],x["policy"],x["extractor"]] for x in configs]
+        key=digest([base_config,str(escalation)] if escalation else base_config)
         if existing:
             budget=db.execute(text("SELECT cap_usd FROM ai_run_budgets WHERE job_id=:j"),
                 {"j":existing["job_id"]}).scalar_one_or_none()
@@ -126,6 +133,8 @@ def start_run(engine,settings,workspace,post,actor,*,models,cap_usd,monitor=Fals
         for cfg in configs:
             db.execute(text("""INSERT INTO analysis_run_models(job_id,stage,model_revision_id,prompt_key,policy_key,extractor_key)
                 VALUES(:j,:stage,:model,:prompt,:policy,:extractor)"""),{**params,**cfg})
+        if escalation is not None:
+            db.execute(text("INSERT INTO analysis_run_text_escalation(job_id,approval_id) VALUES(:j,:a)"),{"j":job.id,"a":escalation})
         register_fusion_config(db,job.id)
         db.add(AuditLog(workspace_id=workspace,actor_user_id=actor,event_type="analysis.run_created",
             object_type="social_post",object_id=post,metadata_json={"job_id":str(job.id),"cap_usd":str(cap),"monitor":monitor}))

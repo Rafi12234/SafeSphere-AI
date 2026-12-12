@@ -37,6 +37,7 @@ class Settings(BaseSettings):
     ai_a2_enabled: bool = False
     ai_a2_data_transfer_approved: bool = False
     ai_a2_decoder_isolation_approved: bool = False  # Reviewed deployment, not automatic sandbox.
+    ai_a1_escalation_enabled: bool = False
     ai_a1_async_batch_size: int = Field(default=0,ge=0,le=100)
     ai_a1_async_batch_transfer_approved: bool = False
     ai_a1_microbatch_size: int = Field(default=1,ge=1,le=25)

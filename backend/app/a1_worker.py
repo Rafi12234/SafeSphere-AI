@@ -29,6 +29,7 @@ REQUIRED_RELATIONS=(
     "SELECT task_id,result_id,cost_event_id FROM ai_stage_result_links LIMIT 0",
     "SELECT id,provider_batch_id,status FROM ai_async_batches LIMIT 0",
     "SELECT id,provider_request_id,status FROM ai_microbatch_calls LIMIT 0",
+    "SELECT job_id,approval_id FROM analysis_run_text_escalation LIMIT 0",
     "SELECT id,batch_id,pool,lease_owner,status FROM processing_tasks LIMIT 0",
 )
 
