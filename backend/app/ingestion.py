@@ -131,16 +131,20 @@ def enqueue_comment_ingestion(payload: EnqueueInput, request: Request, db: Sessi
     db.flush()
     for job in created:
         sync_state(db, job, datetime.now(timezone.utc))
-    db.add(AuditLog(
-        workspace_id=workspace_id,
-        actor_user_id=user_id,
-        event_type="facebook.comments_ingestion_queued",
-        object_type="social_connection",
-        object_id=connection.id,
-        metadata_json={"post_count": len(posts)},
-    ))
+    # Idempotent replays do not create another business-effect audit row.
+    if created:
+        db.add(AuditLog(
+            workspace_id=workspace_id,
+            actor_user_id=user_id,
+            event_type="facebook.comments_ingestion_queued",
+            object_type="social_connection",
+            object_id=connection.id,
+            metadata_json={"post_count": len(created)},
+        ))
+    # Capture response under the same scope/lock; avoid a post-commit reload.
+    result={"jobs": [_job_json(job) for job in jobs]}
     db.commit()
-    return {"jobs": [_job_json(job) for job in jobs]}
+    return result
 
 
 @router.get("/jobs")

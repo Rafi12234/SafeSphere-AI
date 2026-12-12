@@ -91,7 +91,7 @@
 | SS-035 M1 | CODED — unified actual/held ledger, cap and statement review/corrections; CI pending | 013,034 | Reconciled ledger, caps, invoice/correction/payment/tax review |
 | SS-036 M1/M5 | CODED — owner billing UI and exact decimal display; CI pending | 035 | Billing UI per-agent totals, 30% markup, cap/actual vs estimate |
 | SS-037 M1/M2/M3 | PARTIAL — redacted worker and queue health, API latency and disposable database restore drill; CI pending | 011,017 | Observability, alerts, recovery/backup restore, SLO measurements (instrument early) |
-| SS-038 M1/M2/M3/M5 | TODO | 047,049,037 | Full 100K/500K/1M + 10M aggregate synthetic, UI/DB/media/AI pipeline, fault and budget tests |
+| SS-038 M1/M2/M3/M5 | PARTIAL — aggregate 10M harness and smoke CI; full run and release acceptance pending | 047,049,037 | Full 100K/500K/1M + 10M aggregate synthetic, UI/DB/media/AI pipeline, fault and budget tests |
 | SS-039 M1/M4 | TODO | 033,038 | Security/PII/legal/retention review, deletion, recovery, accessibility, end-to-end acceptance |
 | SS-040 M1 | EXTERNAL/deferred | 039 + approvals | Public Meta permissions/verification/app review, unrelated authorized Page test; not private prototype blocker |
 | SS-041 all | TODO | private: 039; public: 040 plus commercial/provider gates | Private release signoff then distinct public release signoff; external unavailable transport explicitly labeled |
@@ -260,3 +260,5 @@ G5 final merge e125c1bc25a181a1e556ea401959a8c2a0c2e1bc, post-merge CI 489964795
 SS-036: workspace owner billing UI, actual versus held, per-agent direct and markup, cap, bounded period review and event pagination, provider statement discrepancy and compensating corrections. No payment or final tax invoice. CI pending.
 
 SS-037: opt-in operator sampler, bounded queue probes, redacted API latency window, worker heartbeats and alerts, disposable PostgreSQL backup/restore CI. Actual production SLO, provider alert transport and coordinated object restore remain follow-up gates. CI pending.
+
+SS-038: isolated 10-tenant aggregate harness, smoke 10K, explicit full 10M, real API scope/pagination/counters/enqueue with concurrency ramp 10/50/100, zero duplicate jobs and zero paid calls. Existing SS-047 100K/500K/1M and SS-049 integrated S3/adapter tests remain independent. Enqueue avoids redundant business audit and post-commit ORM reload, no threshold change. Full run, resource sizing and real provider evaluation remain pending.
