@@ -48,6 +48,8 @@ def load_source(db,task,*,lock=False):
         JOIN analysis_batches b ON b.id=:batch_id AND b.workspace_id=m.workspace_id
           AND b.connection_id=m.connection_id AND b.post_id=m.post_id
         JOIN analysis_runs r ON r.job_id=b.job_id
+        JOIN analysis_run_current cur ON cur.job_id=r.job_id AND cur.comment_id=m.comment_id
+          AND cur.content_version=m.content_version AND cur.owner_batch_id=b.id
         WHERE m.comment_id=:comment_id AND m.content_version=:content_version
           AND m.workspace_id=:workspace_id AND m.connection_id=:connection_id AND m.post_id=:post_id
           AND m.media_type=:pool AND c.attachment_metadata->>'media_type'=:pool
