@@ -63,3 +63,26 @@ def test_ambiguous_request_stops_without_retry(tmp_path):
         execute(config(max_direct_usd="0.00001"),SimpleNamespace(ai_openai_api_key="fixture-key"),
                 tmp_path/"blocked",client_factory=lambda:httpx.Client(transport=httpx.MockTransport(timeout)))
     assert len(calls)==1 and not (tmp_path/"blocked").exists()
+
+
+def test_batch_candidate_path_preserves_per_item_and_actual_usage(tmp_path):
+    calls=[]
+    def handler(request):
+        body=json.loads(request.content);data=json.loads(body["input"][1]["content"])
+        items=data.get("items",[data]);calls.append(len(items))
+        outputs=[{"comment_id":i["comment_id"],"content_version":1,"stage":"text","language":"unknown",
+            "primary_label":"uncertain","labels":["uncertain"],"severity":"low","explanation":"Fixture",
+            "coverage":"complete","requires_review":True,"target_type":"unknown","speech_context":"unknown",
+            "uncertainty":"high","context_required":False,"evidence_spans":[]} for i in items]
+        payload={"items":outputs} if "items" in data else outputs[0]
+        return httpx.Response(200,json={"id":"resp_"+uuid4().hex,"model":"fixture-model","service_tier":"default",
+            "status":"completed","usage":{"input_tokens":100,"input_tokens_details":{"cached_tokens":0},
+            "output_tokens":20,"output_tokens_details":{"reasoning_tokens":0},"total_tokens":120},
+            "output":[{"type":"message","role":"assistant","status":"completed","content":[{"type":"output_text","text":json.dumps(payload)}]}]})
+    preview=plan(config(),corpus(),"dev",batch_size=4)
+    report=execute(config(),SimpleNamespace(ai_openai_api_key="fixture-key"),tmp_path/"batch",
+        batch_size=4,client_factory=lambda:httpx.Client(transport=httpx.MockTransport(handler)))
+    assert sum(calls)==10 and len(calls)==preview["request_count"]<10
+    assert report["valid"]==10 and report["execution"]["request_count"]==len(calls)
+    assert Decimal(report["execution"]["direct_usd"])==Decimal("0.00014")*len(calls)
+    assert report["provenance"]["adapter_version"].endswith("batch-4")

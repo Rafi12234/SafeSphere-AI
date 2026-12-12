@@ -59,23 +59,46 @@ def _sum(a,b):
         ctx.prec=80
         return a+b
 
-def plan(document,rows,split):
+def groups(rows,split,approval,batch_size):
+    """Build actual compatible microbatch bodies; preserve all selected IDs."""
+    from app.a1_microbatch import eligible,body_for,BatchApproval
+    if type(batch_size) is not int or not 1<=batch_size<=25:
+        raise ValueError("Invalid batch size")
+    pending={}
+    singles=[]
+    for row in rows:
+        if row["split"]!=split: continue
+        ident=SimpleNamespace(comment_id=UUID(row["id"]),content_version=1)
+        prepared=build_input(row["text"],row.get("caption"),parent_expected="missing_context" in row["tags"])
+        pair=(ident,prepared)
+        if batch_size==1 or not eligible(prepared): singles.append([pair])
+        else: pending.setdefault(prepared.context_hash,[]).append(pair)
+    batches=singles+[items[i:i+batch_size] for items in pending.values() for i in range(0,len(items),batch_size)]
+    approved=BatchApproval(None,batch_size,approval.max_input_tokens,approval.max_output_tokens)
+    for items in batches:
+        if len(items)>1:
+            try:
+                body=body_for(items,approval,approved)
+            except ValueError:
+                # No silent omission when the configured token bound is small.
+                for ident,prepared in items: yield [(ident,prepared)],request_body(ident,prepared,approval)
+            else: yield items,body
+        else:
+            ident,prepared=items[0];yield items,request_body(ident,prepared,approval)
+
+def plan(document,rows,split,batch_size=1):
     validate_corpus(rows)
     if split not in ("dev","test"):
         raise ValueError("Invalid split")
     approval,rates,cap,worst=reviewed_config(document)
-    selected=[r for r in rows if r["split"]==split]
-    if not selected:
-        raise ValueError("Empty split")
-    # No input truncation, silent omissions or calls for another split.
-    for row in selected:
-        identity=SimpleNamespace(comment_id=UUID(row["id"]),content_version=1)
-        prepared=build_input(row["text"],row.get("caption"),parent_expected="missing_context" in row["tags"])
-        request_body(identity,prepared,approval)
+    requests=list(groups(rows,split,approval,batch_size))
+    count=sum(len(items) for items,_ in requests)
+    if not count: raise ValueError("Empty split")
     with localcontext() as ctx:
         ctx.prec=80
-        maximum=worst*len(selected)
-    return {"model_id":approval.model_id,"split":split,"count":len(selected),
+        maximum=worst*len(requests)
+    return {"model_id":approval.model_id,"split":split,"count":count,"request_count":len(requests),
+        "requested_batch_size":batch_size,"actual_batch_sizes":[len(items) for items,_ in requests],
         "corpus_hash":corpus_hash(rows),"max_direct_usd_per_request":str(worst),
         "maximum_direct_usd":str(maximum),"approved_cap_usd":str(cap),"all_items_within_cap":maximum<=cap,
         "network_used":False,"promotion_eligible":False}
@@ -90,12 +113,12 @@ def _write_new(path,data):
         file.write(json.dumps(data,ensure_ascii=False,indent=2,allow_nan=False)+"\n")
         file.flush();os.fsync(file.fileno())
 
-def execute(document,settings,directory,*,split="dev",client_factory=None,review_bundle=None):
+def execute(document,settings,directory,*,split="dev",client_factory=None,review_bundle=None,batch_size=1):
     # Corpus is the fixed authored seed only. Never read arbitrary comment
     # files, provider data, or a database in this paid diagnostic.
     from .reviewed_evaluation import load_bundle
     rows=corpus() if review_bundle is None else load_bundle(review_bundle)
-    preview=plan(document,rows,split)
+    preview=plan(document,rows,split,batch_size)
     approval,rates,cap,worst=reviewed_config(document)
     if not key_configured(settings):
         raise ValueError("Server-side OpenAI API key is missing or invalid")
@@ -112,17 +135,13 @@ def execute(document,settings,directory,*,split="dev",client_factory=None,review
     ambiguous_reserved=Decimal(0)
     seen=set()
     with (directory/"journal.jsonl").open("x",encoding="utf-8") as journal:
-        for row in rows:
-            if row["split"]!=split:
-                continue
+        for items,body in groups(rows,split,approval,batch_size):
             if _sum(spent,worst)>cap:
                 status="budget_blocked"
                 break
-            ident=SimpleNamespace(comment_id=UUID(row["id"]),content_version=1)
-            prepared=build_input(row["text"],row.get("caption"),parent_expected="missing_context" in row["tags"])
-            body=request_body(ident,prepared,approval)
+            ids=[str(i.comment_id) for i,_ in items]
             call=uuid4()
-            _append(journal,{"event":"dispatch","call":str(call),"id":row["id"],"reserved_direct_usd":str(worst)})
+            _append(journal,{"event":"dispatch","call":str(call),"ids":ids,"reserved_direct_usd":str(worst)})
             try:
                 import time
                 started=time.monotonic()
@@ -136,30 +155,38 @@ def execute(document,settings,directory,*,split="dev",client_factory=None,review
             except Exception:
                 ambiguous_reserved=worst
                 status="ambiguous"
-                _append(journal,{"event":"ambiguous","call":str(call),"id":row["id"],"reserved_direct_usd":str(worst)})
+                _append(journal,{"event":"ambiguous","call":str(call),"ids":ids,"reserved_direct_usd":str(worst)})
                 break
             spent=_sum(spent,direct)
-            _append(journal,{"event":"usage","call":str(call),"id":row["id"],
+            _append(journal,{"event":"usage","call":str(call),"ids":ids,
                 "provider_request_id":request_id,"units":units,"direct_usd":str(direct)})
             try:
-                output=decode_output(response,ident,prepared)
+                if len(items)==1:
+                    ident,prepared=items[0]
+                    outputs={ids[0]:decode_output(response,ident,prepared)}
+                else:
+                    from app.a1_microbatch import outputs_for
+                    outputs=outputs_for(response,items)
             except (ValueError,TypeError,KeyError,AttributeError):
-                _append(journal,{"event":"invalid_output","call":str(call),"id":row["id"]})
-            else:
-                item={"id":row["id"],"output":output,"latency_ms":latency}
-                _append(journal,{"event":"prediction","call":str(call),"prediction":item})
-                predictions.append(item)
+                outputs={}
+            for ident in ids:
+                if ident not in outputs:
+                    _append(journal,{"event":"invalid_output","call":str(call),"id":ident})
+                else:
+                    item={"id":ident,"output":outputs[ident],"latency_ms":latency}
+                    _append(journal,{"event":"prediction","call":str(call),"prediction":item})
+                    predictions.append(item)
             if spent>cap or direct>worst:
                 status="usage_exceeded_estimate"
                 break
     document_out={"corpus_hash":preview["corpus_hash"],"provenance":{
         "kind":"approved_provider_eval","candidate":approval.model_id,"revision":document["revision"],
-        "prompt_key":PROMPT_KEY,"policy_key":POLICY_KEY,"adapter_version":ADAPTER_VERSION},
+        "prompt_key":PROMPT_KEY,"policy_key":POLICY_KEY,"adapter_version":ADAPTER_VERSION+f"-batch-{batch_size}"},
         "predictions":predictions}
     report=evaluate(rows,document_out,split=split)
     report["execution"]={"status":status,"direct_usd":str(spent),
         "ambiguous_reserved_direct_usd":str(ambiguous_reserved),"cap_usd":str(cap),
-        "journal":"journal.jsonl"}
+        "journal":"journal.jsonl","request_count":len(seen),"requested_batch_size":batch_size}
     _write_new(directory/"predictions.json",document_out)
     _write_new(directory/"report.json",report)
     return report
@@ -171,12 +198,13 @@ def main():
     parser.add_argument("--execute",action="store_true",help="Explicitly authorize paid synthetic evaluation")
     parser.add_argument("--run-name",help="New unique run name under ignored eval_runs/")
     parser.add_argument("--review-bundle",type=Path)
+    parser.add_argument("--batch-size",type=int,default=1)
     args=parser.parse_args()
     try:
         document=json.loads(args.config.read_text(encoding="utf-8"))
         from .reviewed_evaluation import load_bundle
         bundle=json.loads(args.review_bundle.read_text(encoding="utf-8")) if args.review_bundle else None
-        preview=plan(document,corpus() if bundle is None else load_bundle(bundle),args.split)
+        preview=plan(document,corpus() if bundle is None else load_bundle(bundle),args.split,args.batch_size)
         if not args.execute:
             print(json.dumps(preview,indent=2));return
         if not args.run_name or not re.fullmatch(r"[A-Za-z0-9_-]{1,64}",args.run_name):
@@ -186,7 +214,7 @@ def main():
         root.mkdir(mode=0o700,exist_ok=True)
         if root.is_symlink():
             raise ValueError("Invalid run directory")
-        result=execute(document,get_settings(),root/args.run_name,split=args.split,review_bundle=bundle)
+        result=execute(document,get_settings(),root/args.run_name,split=args.split,review_bundle=bundle,batch_size=args.batch_size)
         print(json.dumps(result["execution"],indent=2))
         if result["execution"]["status"]!="completed":
             raise SystemExit(2)
