@@ -46,3 +46,7 @@ This is a no-network plan. After reviewing the worst-case cost, explicitly opt i
 ## A2 visual adapter (partial)
 
 The same OpenAI environment key is used by the A2 visual adapter. Leave `AI_A2_ENABLED`, `AI_A2_DATA_TRANSFER_APPROVED`, and `AI_A2_DECODER_ISOLATION_APPROVED` false until the reviewed media transfer, secure decoder deployment and model-specific visual evaluation/price and per-frame token bounds are approved. A key alone does not enable media analysis. A2 supports bounded image/frame requests, not native audio or video; independent OCR/ASR, fusion and worker activation remain incomplete. Never copy CI fixture approvals into production.
+
+### Scoped A2 worker
+
+`python -m app.a2_worker --check` checks local configuration only. After reviewed activation and real run setup, separate worker instances can run `python -m app.a2_worker --workspace UUID --job UUID --pool image` (or `gif`, `video`, `fusion`); `--once` claims at most one task. Fusion requires the registered internal versioned rule, uses real component receipts, and costs no additional provider tokens. No worker is enabled by a key alone; automatic run creation/monitoring remains pending.

@@ -115,6 +115,26 @@ def advance_preparation(job, now, max_pages):
         job.available_at=now+timedelta(milliseconds=500)
 
 
+def real_receipts_valid(db,ident):
+    """Bare terminal states cannot close either lane of a real run."""
+    return not db.execute(text("""SELECT EXISTS(
+        SELECT 1 FROM analysis_batch_stages s WHERE s.batch_id=:b
+          AND s.status IN ('succeeded','reused','partial')
+          AND NOT EXISTS(SELECT 1 FROM ai_stage_result_links l JOIN ai_stage_results a ON a.id=l.result_id
+              WHERE l.batch_id=s.batch_id AND l.comment_id=s.comment_id
+                AND l.content_version=s.content_version AND l.stage=s.stage
+                AND ( (l.stage='fusion' AND l.cost_event_id IS NULL
+                       AND a.payload->>'derivation_kind'='deterministic_fusion'
+                       AND EXISTS(SELECT 1 FROM model_registry g WHERE g.id=a.model_revision_id
+                          AND g.provider='safesphere_internal' AND g.model_id='conservative_fusion'))
+                    OR (l.stage<>'fusion' AND ((NOT l.reused AND l.cost_event_id IS NOT NULL)
+                        OR (l.reused AND EXISTS(SELECT 1 FROM ai_stage_result_links origin
+                            WHERE origin.result_id=l.result_id AND NOT origin.reused AND origin.cost_event_id IS NOT NULL)))))
+                AND ((s.status='reused' AND l.reused AND a.outcome='succeeded')
+                  OR (s.status='succeeded' AND NOT l.reused AND a.outcome='succeeded')
+                  OR (s.status='partial' AND NOT l.reused AND a.outcome='partial'))))"""),{"b":ident}).scalar_one()
+
+
 def _try_close(db, job, now, max_pages):
     if job.execution_kind!="analysis" or job.status!="awaiting_analysis" or not run_gate(db,job.id):
         return False
@@ -123,17 +143,7 @@ def _try_close(db, job, now, max_pages):
     if batch is None:
         raise ValueError("Missing open batch")
     ident=batch["id"]
-    # No synthetic receipt or bare terminal status may release real work.
-    run=run_record(db,job.id)
-    if run["profile"]=="real" and db.execute(text("""SELECT EXISTS(
-        SELECT 1 FROM analysis_batch_stages s WHERE s.batch_id=:b
-          AND s.status IN ('succeeded','reused','partial')
-          AND NOT EXISTS(SELECT 1 FROM ai_stage_result_links l JOIN ai_stage_results a ON a.id=l.result_id
-              WHERE l.batch_id=s.batch_id AND l.comment_id=s.comment_id
-                AND l.content_version=s.content_version AND l.stage=s.stage
-                AND ((s.status='reused' AND l.reused AND a.outcome='succeeded')
-                  OR (s.status='succeeded' AND NOT l.reused AND a.outcome='succeeded')
-                  OR (s.status='partial' AND NOT l.reused AND a.outcome='partial'))))"""),{"b":ident}).scalar_one():
+    if run_record(db,job.id)["profile"]=="real" and not real_receipts_valid(db,ident):
         return False
     members=db.execute(text("""SELECT comment_id,content_version,outcome FROM analysis_batch_members
         WHERE batch_id=:b"""),{"b":ident}).mappings().all()

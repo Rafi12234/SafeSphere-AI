@@ -282,6 +282,24 @@ def test_capture_and_playback_real_s3_protocol(monkeypatch):
             assert result["payload"]["primary_label"]=="safe"
             cost=db.execute(text("SELECT total_usd FROM ai_cost_events WHERE task_id=:id"),{"id":image_task["id"]}).scalar_one()
             assert cost==Decimal("0.002106")
+        # Scoped worker must wait for pending capture, not spend an attempt.
+        from app.a2_worker import readiness,process_one_media_stage
+        assert readiness(engine,a2settings)["a2_configured"]
+        with Session(engine) as db:
+            other_image=db.execute(text("""SELECT id,comment_id FROM processing_tasks WHERE batch_id=:b
+                AND pool='image' AND id<>:first"""),{"b":image_task["batch_id"],"first":image_task["id"]}).mappings().one()
+            db.execute(text("UPDATE comment_media SET capture_status='pending' WHERE comment_id=:id"),
+                {"id":other_image["comment_id"]})
+            db.commit()
+        assert process_one_media_stage(engine,a2settings,workspace,j,"image",client_factory=factory)=="idle"
+        with Session(engine) as db:
+            assert db.execute(text("SELECT attempts FROM processing_tasks WHERE id=:id"),{"id":other_image["id"]}).scalar_one()==0
+            db.execute(text("UPDATE comment_media SET capture_status='ready' WHERE comment_id=:id"),
+                {"id":other_image["comment_id"]})
+            db.commit()
+        assert process_one_media_stage(engine,a2settings,workspace,j,"image",client_factory=factory)=="completed"
+        assert len(calls)==2
+        assert process_one_media_stage(engine,a2settings,workspace,j,"image",client_factory=factory)=="idle"
         # A retained object is inaccessible once the DB retention deadline passes.
         with Session(engine) as db:
             db.execute(text("UPDATE comment_media SET retention_until=now()-interval '1 day' WHERE post_id=:p"), {"p": post})
