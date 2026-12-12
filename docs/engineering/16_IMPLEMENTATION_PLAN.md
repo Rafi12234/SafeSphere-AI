@@ -59,7 +59,7 @@
 | SS-018 M5 | CODED/TESTED #51 — real per-post launch, control and result interface; live verification pending | 017,048,051 | Real one-click analysis/results UI, simple progress, Pause/Resume/Stop monitoring, current edited result, cost/coverage, separate demo |
 | SS-020 M3/M4 | CODED — real incident projection and review API; CI pending | 016,019 | A3 incremental scoped grouping, review state and evidence links, no name-only inference |
 | SS-021 M5 | CODED — real incident and evidence review UI; CI/live verification pending | 018,020 | Real finding/incident/media review UI, corrections and safe disclosure |
-| SS-049 M3/M1 | TODO | 016,019,017 | AI throughput and unit-cost benchmark via mocks and approved real sample, sequential barrier bottleneck and batch quality; 1M budget scenario |
+| SS-049 M3/M1 | PARTIAL — offline adapter/decoder throughput and cost scenario; real sample and integrated load pending | 016,019,017 | AI throughput and unit-cost benchmark via mocks and approved real sample, sequential barrier bottleneck and batch quality; 1M budget scenario |
 
 ## G4 — Evidence, Bangladesh RAG and reports
 
@@ -201,3 +201,6 @@ SS-020 0022: asynchronous real incident projection with scoped stable-provider-a
 
 
 SS-021: real Cases screen uses selected authorized Page and bounded incident/evidence pages, original current-version comment text and same-origin retained media only, optimistic reviewer transitions and correction reasons. No fictional client-generated cases for a real Page, no external action; demo scans separate. CI pending.
+
+
+SS-049 offline adapter/decoder throughput harness: generated PNG/GIF/MP4, actual bounded A1/A2 request/response validation and mock HTTP usage, independent bounded pools and a simulated sequential page barrier, per-pool wall and p95, throughput and 1M same-fixture projection. Explicit supplied price scenario with Decimal accounting; never default vendor rates. Tests exercise one full page, not actual paid inference or persisted end-to-end throughput. Existing SS-047 measures actual DB/persisted synthetic barrier separately. Real provider sample, mixed fusion/microbatch quality and concurrent DB+decoder benchmark remain pending. CI pending.
