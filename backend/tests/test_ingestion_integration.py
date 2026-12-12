@@ -676,6 +676,47 @@ def test_ss044_exact_version_capture_and_scoped_dedup(monkeypatch):
         assert db.execute(text("SELECT count(*) FROM comment_media WHERE post_id=:p AND capture_status='ready' AND content_version=1"),{"p":post_id}).scalar_one()==4
         assert db.execute(text("SELECT count(*) FROM media_assets WHERE connection_id=:c AND status='ready'"),{"c":conn_id}).scalar_one()==3
     assert len(MemoryStore.objects)==3
+    # A read-only owner inventory never recommends a shared object for
+    # review while one occurrence remains live or a derivative is retained.
+    url=f"/lifecycle/connections/{conn_id}/media-retention"
+    outsider,_=account()
+    assert outsider.get(url).status_code==404
+    outsider.close()
+    with Session(engine) as db:
+        assets={row["mime_type"]:row["id"] for row in db.execute(text(
+            "SELECT id,mime_type FROM media_assets WHERE connection_id=:c"),{"c":conn_id}).mappings()}
+        db.execute(text("UPDATE media_assets SET created_at=now()-interval '8 days' WHERE connection_id=:c"),{"c":conn_id})
+        db.execute(text("""UPDATE comment_media SET retention_until=now()-interval '1 day'
+            WHERE id IN (SELECT id FROM comment_media WHERE asset_id=:a ORDER BY id LIMIT 1)"""),{"a":assets["image/jpeg"]})
+        db.execute(text("UPDATE comment_media SET retention_until=now()-interval '1 day' WHERE asset_id IN (:gif,:video)"),
+                   {"gif":assets["image/gif"],"video":assets["video/mp4"]})
+        db.execute(text("""INSERT INTO media_derivatives(asset_id,workspace_id,connection_id,kind,processor_version,
+            parameters_hash,storage_key,sha256_hex,file_size_bytes)
+            VALUES (:a,:w,:c,'thumbnail','ci','aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa',
+            :key,'bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb',1)"""),
+            {"a":assets["image/gif"],"w":workspace,"c":conn_id,"key":"synthetic-derivative-"+str(conn_id)})
+        db.commit()
+    result=client.get(url).json()
+    assert result["automatic_purge"] is False and result["deletion_performed"] is False
+    reasons={item["id"]:item["review_reason"] for item in result["assets"]}
+    assert reasons=={str(assets["image/jpeg"]):"live_or_inflight_reference",
+                     str(assets["image/gif"]):"dependent_data",str(assets["video/mp4"]):"operator_review"}
+    assert all("storage_key" not in item and "sha256_hex" not in item for item in result["assets"])
+    page=client.get(url+"?limit=1").json()
+    assert page["has_more"] and page["next_after_id"]
+    following=client.get(url+"?limit=2&after_id="+page["next_after_id"]).json()
+    assert not following["has_more"] and len(following["assets"])==2
+    assert page["assets"]+following["assets"]==result["assets"]
+    assert client.get(url+"?limit=101").status_code==422
+    with Session(engine) as db:
+        db.get(SocialConnection,conn_id).retention_days=None
+        db.commit()
+    assert all(item["review_reason"]=="policy_not_set" for item in client.get(url).json()["assets"])
+    with Session(engine) as db:
+        db.get(SocialConnection,conn_id).retention_days=7
+        db.commit()
+    assert len(MemoryStore.objects)==3  # inventory performs no storage mutations
+
     # Re-observation never creates a duplicate occurrence.
     assert client.post("/ingestion/jobs",json={"post_ids":[str(post_id)]},headers={"Origin":ORIGIN}).status_code==202
     assert ingestion_worker.process_one_page(engine,settings)
