@@ -214,3 +214,5 @@ SS-029 first slice: A5 durable local and optional approved paid reference turns,
 SS-030 first slice: Telegram only, two-step private linking, webhook authentication/dedup, durable minimal notification transport, finite known rate-limit retry/ambiguous hold, opt-in/out and feedback UI. CI pending; no actual bot traffic or provider setup.
 
 SS-032: bounded report revision threads with immutable base, exact scoped feedback, editable proposal hash and atomic new A4 job. Web-only MCP action catalog separated from A5 read-only execution. CI pending.
+
+SS-033: exact manual PDF package and password step-up, session-bound expiring consent, revocation and append-only export/self-reported receipts. No provider or official delivery integration; manual export remains default. CI pending.

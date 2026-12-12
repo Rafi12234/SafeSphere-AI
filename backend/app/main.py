@@ -99,3 +99,6 @@ from .revisions_api import router as revision_router
 app.include_router(revision_router)
 from .mcp_actions import router as mcp_actions_router
 app.include_router(mcp_actions_router)
+
+from .delivery_api import router as delivery_router
+app.include_router(delivery_router)
