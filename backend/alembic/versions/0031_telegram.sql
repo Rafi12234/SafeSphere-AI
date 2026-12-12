@@ -48,4 +48,4 @@ CREATE TABLE telegram_outbox (
 );
 CREATE INDEX ix_telegram_outbox_due ON telegram_outbox(bot_id,available_at,id) WHERE status IN ('pending','submitted');
 CREATE INDEX ix_telegram_notice_reports ON report_versions(workspace_id,connection_id,created_at) WHERE connection_id IS NOT NULL;
-CREATE INDEX ix_telegram_notice_incidents ON ai_incident_groups(workspace_id,connection_id,created_at);
+CREATE INDEX ix_telegram_notice_incidents ON ai_incident_groups(workspace_id,connection_id,updated_at);
