@@ -32,3 +32,13 @@ This reports only booleans for key presence, flags, schema and local configurati
 6. A2, fusion, provider Batch and full end-to-end activation remain under G3 development. Adding a key alone cannot make unfinished sections work.
 
 No actual keys, prices, approvals or live credentials are included in the repository.
+
+## Candidate evaluation with your future key (SS-015)
+
+Copy `benchmarks/a1_evaluation_config.example.json` to the ignored `benchmarks/a1_evaluation_config.local.json`. Fill the actual provider model snapshot and revision, current official price source/date, USD **per-token** rates (not per million), reviewed token bounds, and your finite direct-cost cap. No prices are guessed. From backend:
+
+```sh
+python -m benchmarks.a1_live_eval --config benchmarks/a1_evaluation_config.local.json --split dev
+```
+
+This is a no-network plan. After reviewing the worst-case cost, explicitly opt into the paid synthetic evaluation with `--execute --run-name candidate-dev-01`. Use a new run name for every intentional run; no automatic retry/resume on ambiguity. Only the authored seed is sent. Local journal records dispatch, actual usage, validated predictions and any ambiguous reservation; output is ignored by Git. This is not representative model approval: independent adjudication, larger held-out corpus, approved thresholds and actual model comparison are still required. Do not rerun an ambiguous request without reconciling its provider usage.
