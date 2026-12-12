@@ -171,3 +171,6 @@ SS-020 0022: asynchronous real incident projection with scoped stable-provider-a
 
 
 SS-021: real Cases screen uses selected authorized Page and bounded incident/evidence pages, original current-version comment text and same-origin retained media only, optimistic reviewer transitions and correction reasons. No fictional client-generated cases for a real Page, no external action; demo scans separate. CI pending.
+
+
+SS-049 offline adapter/decoder throughput harness: generated PNG/GIF/MP4, actual bounded A1/A2 request/response validation and mock HTTP usage, independent bounded pools and a simulated sequential page barrier, per-pool wall and p95, throughput and 1M same-fixture projection. Explicit supplied price scenario with Decimal accounting; never default vendor rates. Tests exercise one full page, not actual paid inference or persisted end-to-end throughput. Existing SS-047 measures actual DB/persisted synthetic barrier separately. Real provider sample, mixed fusion/microbatch quality and concurrent DB+decoder benchmark remain pending. CI pending.
