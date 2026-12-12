@@ -23,7 +23,7 @@ export function PostProgressSummary({ progress, advanced }: {progress: PostProgr
         {batch.member_count>0 && <progress className="w-full h-2" aria-label={batch.lane+" batch terminal members"} max={batch.member_count} value={batch.member_count-batch.pending}/>}
       </div>)}
       {(run.fresh_partial || run.coverage==="incomplete") && <p role="note" className="text-xs text-amber-700 dark:text-amber-300">Coverage is incomplete. Failed or unavailable items are not successful analysis.</p>}
-      <p className="text-xs text-muted-foreground">Run controls and findings will be enabled with the real analysis launch.</p>
+      <p className="text-xs text-muted-foreground">Open saved comments to inspect current individual assessments. Missing or stale results are not classified as safe.</p>
     </div> : <p className="text-xs text-muted-foreground">No real analysis run. Saved comments are retrieval only.</p>}
     {advanced && <p className="text-xs text-muted-foreground">Versioned: {progress.versioned_unique.toLocaleString()} · {Object.entries(progress.by_type).map(([kind,count])=>kind+": "+count.toLocaleString()).join(" · ")}</p>}
   </div>;

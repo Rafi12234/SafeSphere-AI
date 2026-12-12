@@ -160,3 +160,6 @@ SS-017 internal coordinator: explicit off-by-default real run flag, authorized o
 
 
 SS-017/018: real owner-only start API using explicitly configured reviewed model UUIDs, finite run cap and optional approved monitoring; pause/resume/stop controls, scoped budget/progress and exact-version result reads. Separate bounded round-robin consumers per pool, scoped webhook hydration in fresh lane; no public activation by key alone. All flags default false. #49 merged cb5d59b92872d102c4c31b8b1ff60717ae526265 after CI 48968685876 and storage 48968685897 passed. Browser UI and live deployment remain separate. CI pending.
+
+
+SS-018 browser wiring: real per-post approved Start Analysis with explicit finite cap and optional monitored scope, status and actual/reserved/cap USD, pause/resume/confirmed stop, on-demand current-version result details within bounded saved-comment browser; old retrieval controls advanced-only and demo remains distinct. No fabricated result for missing key or stale input. Tests cover action/read-state logic and existing backend launch tests; full browser end-to-end/live service deployment pending. CI pending.
