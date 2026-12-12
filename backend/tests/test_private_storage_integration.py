@@ -521,7 +521,10 @@ def test_ss049_integrated_mixed_ai_two_page_benchmark(monkeypatch):
                     persist_page(db,SimpleNamespace(workspace_id=w,connection_id=c,post_id=p),
                         [{"id":"bench-fresh","message":"Fresh synthetic comment"}],datetime.now(timezone.utc))
                     db.commit()
-                assert real_run.process_one(engine,settings,w,j,"fresh")=="routed"
+                # A full historical page can fill the 100-event dispatcher limit.
+                # The following bounded scheduler round must route the fresh item.
+                outcomes=[real_run.process_one(engine,settings,w,j,"fresh") for _ in range(2)]
+                assert outcomes.count("routed")==1 and set(outcomes)<={"idle","routed"}
                 assert real_run.process_one(engine,settings,w,j,"history")=="idle"
             def pool(stage,count):
                 started=time.perf_counter();times=[]
