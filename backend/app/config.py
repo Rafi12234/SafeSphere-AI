@@ -22,6 +22,10 @@ class Settings(BaseSettings):
     facebook_redirect_uri: str = "http://localhost:3000/api/facebook/callback"
     facebook_graph_version: str = "v27.0"
     facebook_token_encryption_key: str = ""
+    telegram_enabled: bool = False
+    telegram_bot_username: str = ""
+    telegram_bot_token: str = Field(default="",repr=False,exclude=True)
+    telegram_webhook_secret: str = Field(default="",repr=False,exclude=True)
     ai_copilot_enabled: bool = False
     ai_a5_enabled: bool = False
     ai_a5_data_transfer_approved: bool = False

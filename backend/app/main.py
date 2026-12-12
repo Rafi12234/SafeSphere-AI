@@ -24,7 +24,7 @@ app = FastAPI(title="SafeSphere AI Demo API", version="0.1.0")
 @app.middleware("http")
 async def origin_check(request: Request, call_next):
     # Browser write requests must originate from the configured frontend.
-    if request.method in ("POST", "PUT", "PATCH", "DELETE") and not (request.method == "POST" and request.url.path == "/webhooks/meta"):
+    if request.method in ("POST", "PUT", "PATCH", "DELETE") and not (request.method == "POST" and request.url.path in ("/webhooks/meta", "/webhooks/telegram")):
         try:
             _require_origin(request, get_settings())
         except HTTPException:
@@ -91,3 +91,6 @@ app.include_router(mcp_router)
 
 from .a5_api import router as a5_router
 app.include_router(a5_router)
+
+from .telegram_api import router as telegram_router
+app.include_router(telegram_router)
