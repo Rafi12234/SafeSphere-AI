@@ -8,7 +8,7 @@ import pytest
 from sqlalchemy import text
 from sqlalchemy.orm import Session
 from cryptography.fernet import Fernet
-from app import ai_incidents,incidents_api,evidence_api,reports_api,a4_reports,a4_provider,revisions_api
+from app import ai_incidents,incidents_api,evidence_api,reports_api,a4_reports,a4_provider,revisions_api,delivery_api
 from app.ai_results import digest,commit_result
 from app.ai_text import prepare_text_stage
 from app.ai_costs import reserve_call,mark_submitted,settle_usage
@@ -41,7 +41,7 @@ def exercise_cases_and_reports(monkeypatch,tmp_path,real_storage=False):
     settings=get_settings().model_copy(update={"facebook_token_encryption_key":Fernet.generate_key().decode(),"ai_incidents_enabled":True,"ai_evidence_enabled":True})
     monkeypatch.setattr(incidents_api,"get_settings",lambda:settings)
     monkeypatch.setattr(evidence_api,"get_settings",lambda:settings)
-    settings=settings.model_copy(update={"ai_reports_enabled":True,"ai_revisions_enabled":True,"ai_a4_enabled":True,"ai_a4_data_transfer_approved":True,
+    settings=settings.model_copy(update={"ai_reports_enabled":True,"ai_revisions_enabled":True,"ai_delivery_enabled":True,"ai_a4_enabled":True,"ai_a4_data_transfer_approved":True,
         "ai_openai_api_key":"fixture-key","media_storage_enabled":True,"media_s3_endpoint":"http://127.0.0.1:9000",
         "media_s3_allow_local_http":True,"media_s3_bucket":"safesphere-a4-ci","media_s3_access_key":"media-ci-access","media_s3_secret_key":"media-ci-secret-only"})
     from app.media_storage import PrivateStorage,StorageError
@@ -61,6 +61,8 @@ def exercise_cases_and_reports(monkeypatch,tmp_path,real_storage=False):
     if real_storage:store.client.create_bucket(Bucket=store.bucket)
     monkeypatch.setattr(reports_api,"get_settings",lambda:settings)
     monkeypatch.setattr(revisions_api,"get_settings",lambda:settings)
+    monkeypatch.setattr(delivery_api,"get_settings",lambda:settings)
+    monkeypatch.setattr(delivery_api,"PrivateStorage",lambda _:store)
     monkeypatch.setattr(reports_api,"PrivateStorage",lambda _:store)
     client,w=account();other,ow=account()
     c,p=fixture_page(w,settings);p2=uuid4()
@@ -230,6 +232,31 @@ def exercise_cases_and_reports(monkeypatch,tmp_path,real_storage=False):
         assert a4_reports.process_one(engine,settings,w,UUID(queued.json()["job_id"]),storage_factory=lambda _:store)=="ready"
         assert [v["version_number"] for v in client.get(path).json()["versions"]]==[3,2,1]
         assert client.get(url+"/pdf").content==downloaded.content
+        third=client.get(path).json()["versions"][0];third_path=path+"/"+third["id"]
+        approval_payload={"expected_sha256":third["document_sha256"],"expected_manifest_hash":third["manifest_hash"],"expected_case_revision":1,"decision":"reviewed","reason":"Synthetic internal review"}
+        assert client.post(third_path+"/review",json=approval_payload,headers={"Origin":ORIGIN}).status_code==200
+        packages=third_path+"/packages"
+        pack={"request_id":str(uuid4()),"expected_sha256":third["document_sha256"],"expected_manifest_hash":third["manifest_hash"],"expected_case_revision":1,"recipient":"Synthetic manual recipient"}
+        prepared=client.post(packages,json=pack,headers={"Origin":ORIGIN});assert prepared.status_code==200,prepared.text
+        package=client.get(packages).json()["items"][0];pp=packages+"/"+prepared.json()["id"]
+        assert package["manifest"]["channel"]=="manual_export" and package["manifest"]["attachments"]==[]
+        appro={"expected_package_hash":package["package_hash"],"password":"safe-test-password-123456","consent":True}
+        assert other.post(pp+"/approve",json=appro,headers={"Origin":ORIGIN}).status_code==404
+        assert client.post(pp+"/approve",json={**appro,"password":"wrong"},headers={"Origin":ORIGIN}).status_code==403
+        assert client.post(pp+"/approve",json={**appro,"expected_package_hash":"0"*64},headers={"Origin":ORIGIN}).status_code==409
+        approved=client.post(pp+"/approve",json=appro,headers={"Origin":ORIGIN});assert approved.status_code==200,approved.text
+        export={"expected_package_hash":package["package_hash"],"approval_id":approved.json()["approval_id"],"request_id":str(uuid4())}
+        assert client.post(pp+"/export",json={**export,"approval_id":str(uuid4())},headers={"Origin":ORIGIN}).status_code==404
+        pdf=client.post(pp+"/export",json=export,headers={"Origin":ORIGIN});assert pdf.status_code==200,pdf.text[:200]
+        assert sha256(pdf.content).hexdigest()==third["document_sha256"]
+        replay=client.post(pp+"/export",json=export,headers={"Origin":ORIGIN});assert replay.headers["X-SafeSphere-Receipt"]==pdf.headers["X-SafeSphere-Receipt"]
+        receipt={"expected_package_hash":package["package_hash"],"request_id":str(uuid4()),"event_type":"user_reported_acknowledged"}
+        assert client.post(pp+"/receipts",json=receipt,headers={"Origin":ORIGIN}).status_code==409
+        assert client.post(pp+"/receipts",json={**receipt,"event_type":"user_reported_submitted"},headers={"Origin":ORIGIN}).json()["externally_verified"] is False
+        assert client.post(pp+"/receipts",json={**receipt,"request_id":str(uuid4())},headers={"Origin":ORIGIN}).status_code==200
+        revoke={k:v for k,v in export.items() if k!="request_id"}
+        assert client.post(pp+"/revoke",json=revoke,headers={"Origin":ORIGIN}).status_code==200
+        assert client.post(pp+"/export",json=export,headers={"Origin":ORIGIN}).status_code==409
         # Duplicate queue delivery is idempotent; source edit invalidates the current evidence.
         comment=UUID(detail["evidence"][0]["comment_id"])
         with Session(engine) as db:
