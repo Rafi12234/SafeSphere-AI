@@ -76,11 +76,11 @@
 
 | Task / DRI | Status | Depends | Deliverable and exit |
 |---|---|---|---|
-| SS-028 M2/M4/M1 | PARTIAL — typed read-only gateway; CI pending; controlled draft/run tools follow | 012,021,025,026 | Three typed logical MCP servers; Social read tools may develop earlier after G1; scoped ACL, audit and injection tests |
+| SS-028 M2/M4/M1 | CODED — typed read gateway #70 passed, explicit web draft/run tools added; CI pending | 012,021,025,026 | Three typed logical MCP servers; Social read tools may develop earlier after G1; scoped ACL, audit and injection tests |
 | SS-029 M4/M3 | PARTIAL — local and approved paid reference turns, CI pending; revision proposals follow | 028 | A5 grounded copilot, bounded tools, revision proposals, no send capability |
 | SS-030 M2/M1 | PARTIAL — verified link, inbox/outbox and feedback UI coded; CI pending; revision handoff follows | 029 | Telegram link/verified inbox, notification/feedback, safe deep links |
 | SS-031 M2/M1 | DEFERRED — owner chose Telegram only | 030 | WhatsApp Business integration subject to provider approval/templates/consent |
-| SS-032 M4/M5 | TODO | 026,029,030 | Multi-turn review and immutable new report versions |
+| SS-032 M4/M5 | CODED — scoped multi-turn threads and exact proposal queue; CI pending | 026,029,030 | Multi-turn review and immutable new report versions |
 | SS-033 M1/M4 | TODO | 032 | Step-up exact package approval, audited manual export default, supported delivery only if verified official channel |
 | SS-034 M5 | TODO | 032,033 | Approval/revoke/receipt UI, distinguish sent vs accepted; negative tests |
 
@@ -246,3 +246,5 @@ G5 owner scope: SS-031 WhatsApp deferred, six active tasks. Telegram feedback/re
 SS-029 first slice: A5 scoped typed explicit-context turn UI/API, durable local/optional paid reference selection (no free-form legal claims), separate approved model/price/transfer, workspace cost reserve and actual receipt, ambiguity hold, bounded reference context and revalidation, 24-hour maximum turn retention. CI pending; model evaluation, revision proposals and natural routing remain open.
 
 SS-030 first slice: two-step one-use web/Telegram private-chat binding, secret-verified webhook and update dedup, durable scoped inbox/outbox, generic opt-in notices, explicit revision feedback, unlink and delivery status UI, fixed HTTPS Bot API transport, no ambiguous resend. CI pending; live webhook setup and report revision integration remain open. WhatsApp deferred.
+
+SS-032: exact base report and case revision, bounded web/Telegram/A5 feedback, editable deterministic draft proposal, exact proposal hash confirmation, atomic A4 queue and immutable superseding version. Explicit web-confirmed MCP action catalog delegates to existing scoped analysis/report services; no action access from A5. CI pending.

@@ -8,7 +8,7 @@ import pytest
 from sqlalchemy import text
 from sqlalchemy.orm import Session
 from cryptography.fernet import Fernet
-from app import ai_incidents,incidents_api,evidence_api,reports_api,a4_reports,a4_provider
+from app import ai_incidents,incidents_api,evidence_api,reports_api,a4_reports,a4_provider,revisions_api
 from app.ai_results import digest,commit_result
 from app.ai_text import prepare_text_stage
 from app.ai_costs import reserve_call,mark_submitted,settle_usage
@@ -41,7 +41,7 @@ def exercise_cases_and_reports(monkeypatch,tmp_path,real_storage=False):
     settings=get_settings().model_copy(update={"facebook_token_encryption_key":Fernet.generate_key().decode(),"ai_incidents_enabled":True,"ai_evidence_enabled":True})
     monkeypatch.setattr(incidents_api,"get_settings",lambda:settings)
     monkeypatch.setattr(evidence_api,"get_settings",lambda:settings)
-    settings=settings.model_copy(update={"ai_reports_enabled":True,"ai_a4_enabled":True,"ai_a4_data_transfer_approved":True,
+    settings=settings.model_copy(update={"ai_reports_enabled":True,"ai_revisions_enabled":True,"ai_a4_enabled":True,"ai_a4_data_transfer_approved":True,
         "ai_openai_api_key":"fixture-key","media_storage_enabled":True,"media_s3_endpoint":"http://127.0.0.1:9000",
         "media_s3_allow_local_http":True,"media_s3_bucket":"safesphere-a4-ci","media_s3_access_key":"media-ci-access","media_s3_secret_key":"media-ci-secret-only"})
     from app.media_storage import PrivateStorage,StorageError
@@ -60,6 +60,7 @@ def exercise_cases_and_reports(monkeypatch,tmp_path,real_storage=False):
     store=PrivateStorage(settings) if real_storage else MemoryStorage()
     if real_storage:store.client.create_bucket(Bucket=store.bucket)
     monkeypatch.setattr(reports_api,"get_settings",lambda:settings)
+    monkeypatch.setattr(revisions_api,"get_settings",lambda:settings)
     monkeypatch.setattr(reports_api,"PrivateStorage",lambda _:store)
     client,w=account();other,ow=account()
     c,p=fixture_page(w,settings);p2=uuid4()
@@ -208,6 +209,26 @@ def exercise_cases_and_reports(monkeypatch,tmp_path,real_storage=False):
         assert [v["version_number"] for v in versions]==[2,1]
         assert versions[1]["status"]=="superseded" and versions[0]["status"]=="pending_review"
         assert client.post(url+"/review",json=review_payload,headers={"Origin":ORIGIN}).status_code==409
+        assert client.get(url+"/pdf").content==downloaded.content
+        revpath=path+"/"+versions[0]["id"]+"/revisions"
+        revstart={"request_id":str(uuid4()),"expected_manifest_hash":versions[0]["manifest_hash"],"expected_case_revision":1}
+        opened=client.post(revpath,json=revstart,headers={"Origin":ORIGIN});assert opened.status_code==200,opened.text
+        thread=revpath+"/"+opened.json()["id"]
+        assert other.get(thread).status_code==404
+        for n in (1,2):
+            msg={"request_id":str(uuid4()),"expected_revision":n,"source":"web","body":f"Synthetic revision feedback {n}"}
+            added=client.post(thread+"/messages",json=msg,headers={"Origin":ORIGIN});assert added.status_code==200,added.text
+            assert client.post(thread+"/messages",json=msg,headers={"Origin":ORIGIN}).status_code==200
+        revision=client.get(thread).json();assert len(revision["messages"])==2
+        draft={k:v for k,v in revision["suggested"].items() if k!="needs_manual_condense"}
+        proposed=client.post(thread+"/proposal",json={"expected_revision":revision["revision"],"draft":draft},headers={"Origin":ORIGIN});assert proposed.status_code==200,proposed.text
+        revision=client.get(thread).json()
+        submit={"expected_revision":revision["revision"],"expected_proposal_hash":revision["proposal_hash"]}
+        assert client.post(thread+"/submit",json={**submit,"expected_proposal_hash":"0"*64},headers={"Origin":ORIGIN}).status_code==409
+        queued=client.post(thread+"/submit",json=submit,headers={"Origin":ORIGIN});assert queued.status_code==200,queued.text
+        assert client.post(thread+"/submit",json=submit,headers={"Origin":ORIGIN}).json()==queued.json()
+        assert a4_reports.process_one(engine,settings,w,UUID(queued.json()["job_id"]),storage_factory=lambda _:store)=="ready"
+        assert [v["version_number"] for v in client.get(path).json()["versions"]]==[3,2,1]
         assert client.get(url+"/pdf").content==downloaded.content
         # Duplicate queue delivery is idempotent; source edit invalidates the current evidence.
         comment=UUID(detail["evidence"][0]["comment_id"])

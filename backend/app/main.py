@@ -94,3 +94,8 @@ app.include_router(a5_router)
 
 from .telegram_api import router as telegram_router
 app.include_router(telegram_router)
+
+from .revisions_api import router as revision_router
+app.include_router(revision_router)
+from .mcp_actions import router as mcp_actions_router
+app.include_router(mcp_actions_router)

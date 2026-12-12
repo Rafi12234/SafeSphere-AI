@@ -36,7 +36,7 @@ def retained(db,w,c,case,manifest):
     if citations and verify_all(db,citations,date.fromisoformat(manifest["as_of"]),manifest["language"])["status"]!="verified_passages_only":
         raise ValueError("Policy source stale or unavailable; create new reviewed report")
 
-def enqueue(db,w,c,actor,case,request,settings):
+def enqueue(db,w,c,actor,case,request,settings,*,commit=True):
     evidence.lock_scope(db,w,c)
     if not storage_configured(settings):raise ValueError("Private report storage unavailable")
     record=evidence.case_row(db,w,c,case)
@@ -77,7 +77,9 @@ def enqueue(db,w,c,actor,case,request,settings):
         {"w":w,"c":c,"case":case,"actor":actor,"rev":record["revision"],"rid":request["request_id"],"rh":req_hash,"mode":request["mode"],
         "manifest":dump(manifest),"hash":digest(manifest),"expiry":manifest["retention_until"],"a":approved["approval_id"] if approved else None,
         "t":approved["transfer_id"] if approved else None,"p":approved["price_id"] if approved else None,"cap":cap}).scalar_one()
-    evidence.audit(db,w,actor,"report_requested",case,job_id=str(ident),mode=request["mode"]);db.commit();return ident
+    evidence.audit(db,w,actor,"report_requested",case,job_id=str(ident),mode=request["mode"])
+    if commit:db.commit()
+    return ident
 
 def _scope(db,row):
     evidence.lock_scope(db,row["workspace_id"],row["connection_id"])
@@ -265,6 +267,8 @@ def main():
     settings=get_settings()
     if not settings.ai_reports_enabled:raise SystemExit("A4 worker disabled")
     while True:
+        from .revisions import purge_expired
+        if settings.ai_revisions_enabled:purge_expired(get_engine())
         outcome=process_one(get_engine(),settings,args.workspace)
         if args.once:print(outcome);return
         if outcome in ("idle","disabled"):time.sleep(2)

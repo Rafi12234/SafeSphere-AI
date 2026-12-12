@@ -212,3 +212,5 @@ G5 decision: Telegram-only delivery of minimal notifications/feedback; WhatsApp 
 SS-029 first slice: A5 durable local and optional approved paid reference turns, scope and context recheck, separate approval/actual meter, bounded question retention and ambiguous submission hold; no autonomous actions. CI pending; activation and revision integration pending.
 
 SS-030 first slice: Telegram only, two-step private linking, webhook authentication/dedup, durable minimal notification transport, finite known rate-limit retry/ambiguous hold, opt-in/out and feedback UI. CI pending; no actual bot traffic or provider setup.
+
+SS-032: bounded report revision threads with immutable base, exact scoped feedback, editable proposal hash and atomic new A4 job. Web-only MCP action catalog separated from A5 read-only execution. CI pending.
