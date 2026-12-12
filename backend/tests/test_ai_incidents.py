@@ -163,6 +163,13 @@ def exercise_cases_and_reports(monkeypatch,tmp_path,real_storage=False):
             with Session(engine) as db:
                 key=db.execute(text("SELECT document_storage_key FROM report_versions WHERE id=:id"),{"id":first["id"]}).scalar_one()
             assert httpx.get(settings.media_s3_endpoint+"/"+store.bucket+"/"+key,timeout=5).status_code==403
+        review_payload={"expected_sha256":first["document_sha256"],"expected_manifest_hash":first["manifest_hash"],
+            "expected_case_revision":1,"decision":"reviewed","reason":"Human synthetic review"}
+        checked=client.post(url+"/review",json=review_payload,headers={"Origin":ORIGIN})
+        assert checked.status_code==200,checked.text
+        assert checked.json()=={"status":"approved","delivery_authorized":False}
+        assert client.post(url+"/review",json=review_payload,headers={"Origin":ORIGIN}).status_code==409
+        assert other.post(url+"/review",json=review_payload,headers={"Origin":ORIGIN}).status_code==404
         # Actual A4 adapter path with synthetic metered response (no network).
         with Session(engine) as db:
             name="fixture-report-"+uuid4().hex
@@ -197,6 +204,8 @@ def exercise_cases_and_reports(monkeypatch,tmp_path,real_storage=False):
             assert db.execute(text("SELECT total_usd FROM ai_report_cost_events WHERE job_id=:id"),{"id":paid_id}).scalar_one()==Decimal("0.002106")
         versions=client.get(path).json()["versions"]
         assert [v["version_number"] for v in versions]==[2,1]
+        assert versions[1]["status"]=="superseded" and versions[0]["status"]=="pending_review"
+        assert client.post(url+"/review",json=review_payload,headers={"Origin":ORIGIN}).status_code==409
         assert client.get(url+"/pdf").content==downloaded.content
         # Duplicate queue delivery is idempotent; source edit invalidates the current evidence.
         comment=UUID(detail["evidence"][0]["comment_id"])
