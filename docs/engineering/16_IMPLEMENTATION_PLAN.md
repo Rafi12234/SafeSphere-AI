@@ -56,7 +56,7 @@
 | SS-016 M3 | PARTIAL — gated online adapter; real evaluation, batch and live verification pending | 013–015 | Real A1 efficient model, microbatch/Batch adapter, live vs historical, idempotent per-comment result, escalation |
 | SS-019 M3/M2 | PARTIAL — gated visual adapter, scoped media workers and local fusion; independent OCR/ASR and live evaluation pending | 044,046,012,013,015 | Real A2 image OCR+vision, GIF timed frames, video frames/audio/OCR/transcript and fusion; partial coverage, caching |
 | SS-017 M1/M3 | PARTIAL — approved run API, controls and round-robin consumers; UI/live verification pending | 013,016,019,050,051 | Integrate real one-click Start Analysis with sequential 100-record historical barrier and parallel modality pools; automatic bounded monitoring, budgets, latest-version fencing; no fictional results |
-| SS-018 M5 | PARTIAL — scoped analysis launch/results/control API; browser UI pending | 017,048,051 | Real one-click analysis/results UI, simple progress, Pause/Resume/Stop monitoring, current edited result, cost/coverage, separate demo |
+| SS-018 M5 | CODED — real start/control/result interface; CI and deployed browser verification pending | 017,048,051 | Real one-click analysis/results UI, simple progress, Pause/Resume/Stop monitoring, current edited result, cost/coverage, separate demo |
 | SS-020 M3/M4 | TODO | 016,019 | A3 incremental scoped grouping, review state and evidence links, no name-only inference |
 | SS-021 M5 | TODO | 018,020 | Real finding/incident/media review UI, corrections and safe disclosure |
 | SS-049 M3/M1 | TODO | 016,019,017 | AI throughput and unit-cost benchmark via mocks and approved real sample, sequential barrier bottleneck and batch quality; 1M budget scenario |
@@ -190,3 +190,6 @@ SS-017 internal coordinator: explicit off-by-default real run flag, authorized o
 
 
 SS-017/018: real owner-only start API using explicitly configured reviewed model UUIDs, finite run cap and optional approved monitoring; pause/resume/stop controls, scoped budget/progress and exact-version result reads. Separate bounded round-robin consumers per pool, scoped webhook hydration in fresh lane; no public activation by key alone. All flags default false. #49 merged cb5d59b92872d102c4c31b8b1ff60717ae526265 after CI 48968685876 and storage 48968685897 passed. Browser UI and live deployment remain separate. CI pending.
+
+
+SS-018 browser wiring: real per-post approved Start Analysis with explicit finite cap and optional monitored scope, status and actual/reserved/cap USD, pause/resume/confirmed stop, on-demand current-version result details within bounded saved-comment browser; old retrieval controls advanced-only and demo remains distinct. No fabricated result for missing key or stale input. Tests cover action/read-state logic and existing backend launch tests; full browser end-to-end/live service deployment pending. CI pending.

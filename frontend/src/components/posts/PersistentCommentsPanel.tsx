@@ -11,6 +11,7 @@ import { Button } from "@/components/ui/button";
 import { Card, CardContent } from "@/components/ui/card";
 import { preparationAction, preparationLabel, isActive, canPrepare, runOwnsPost, pollingInterval, type PostProgress } from "./preparationAction";
 import { PostProgressSummary } from "./PostProgressSummary";
+import { RealAnalysisPanel, CommentAssessment } from "./RealAnalysisPanel";
 import { FILTERS, buildStoredPath, buildStatusPath, nextNavigation, previousNavigation, initialNavigation, type ContentFilter } from "./storedCommentPaging";
 
 type Job = {
@@ -115,6 +116,7 @@ function SavedCommentBrowser({ postId, state, advanced }: { postId: string; stat
             </div>
             {advanced && comment.author && <AuthorMetadataPanel key={comment.author.id} author={comment.author} />}
             <CommentContent message={comment.message} attachment={comment.attachment} permalink={comment.permalink} stored />
+            {state?.progress?.analysis && <CommentAssessment jobId={state.progress.analysis.job_id} commentId={comment.id} version={comment.content_version} /> }
           </li>
         ))}
       </ol>
@@ -182,10 +184,10 @@ export function PersistentCommentsPanel({ posts }: { posts: PostViewModel[] }) {
       <div className="flex flex-wrap items-start justify-between gap-3">
         <div className="max-w-2xl">
           <h3 className="text-base font-semibold flex items-center gap-2"><Database className="size-4" /> Selected posts</h3>
-          <p className="text-xs text-muted-foreground mt-1">Prepare comments and view saved data here. Real AI analysis is not available yet.</p>
+          <p className="text-xs text-muted-foreground mt-1">Start approved analysis or view saved comments. Preparation-only retrieval remains available in advanced options.</p>
           {busyCount > 0 && <p role="status" className="text-xs text-muted-foreground mt-1">{busyCount} post(s) retrieving comments in the background. You can leave this page.</p>}
         </div>
-        {action && <Button size="sm" disabled={isLoading || !data?.enabled || enqueue.isPending}
+        {advanced && action && <Button size="sm" disabled={isLoading || !data?.enabled || enqueue.isPending}
           onClick={() => enqueue.mutate({postIds:action.postIds,mode:action.mode})}>
           {enqueue.isPending ? <Loader2 className="size-4 animate-spin mr-2" /> : <Database className="size-4 mr-2" />}
           {action.label}{action.postIds.length > 1 ? " (" + action.postIds.length + ")" : ""}
@@ -221,6 +223,7 @@ export function PersistentCommentsPanel({ posts }: { posts: PostViewModel[] }) {
                   onClick={() => setSelected(activeId === post.id ? null : post.id)}>{activeId === post.id ? "Hide comments" : "View comments"}</Button>
               </div>
               {state?.progress && <PostProgressSummary progress={state.progress} advanced={advanced} />}
+              <RealAnalysisPanel postId={post.id} run={state?.progress?.analysis} preparing={!!state && isActive(state.status) && !runOwnsPost(state)} />
               {activeId === post.id && <SavedCommentBrowser key={post.id} postId={post.id} state={state} advanced={advanced} />}
             </CardContent>
           </Card>

@@ -109,7 +109,7 @@ export default function PostsPage() {
               )}
             </div>
             <p className="text-xs text-muted-foreground mt-0.5">
-              Select a post to prepare and view its comments. Real AI analysis is coming later.
+              Select posts to start approved analysis and view saved results.
             </p>
           </div>
 
