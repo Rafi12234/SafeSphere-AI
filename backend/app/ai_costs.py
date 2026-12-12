@@ -45,6 +45,11 @@ def calculate(rates,units,eligible):
         markup=direct*MARKUP if eligible else Decimal(0)
         return direct,markup,direct+markup
 
+def _exceeds(budget,delta_reserved=Decimal(0),delta_spent=Decimal(0)):
+    with localcontext() as ctx:
+        ctx.prec=80
+        return budget["spent_usd"]+budget["reserved_usd"]+delta_reserved+delta_spent>budget["cap_usd"]
+
 def _budget_rows(db,workspace,job):
     w=db.execute(text("SELECT * FROM ai_workspace_budgets WHERE workspace_id=:w FOR UPDATE"),{"w":workspace}).mappings().one_or_none()
     r=db.execute(text("SELECT * FROM ai_run_budgets WHERE job_id=:j AND workspace_id=:w FOR UPDATE"),
@@ -73,25 +78,31 @@ def reserve_call(engine,identity,owner,*,price_id,max_units,call_key="primary"):
         if price is None:
             raise ValueError("Current verified price snapshot required")
         direct,_,total=calculate(price["rates"],units,price["markup_eligible"])
-        prior=db.execute(text("""SELECT id,price_id,max_units,status FROM ai_cost_reservations
+        prior=db.execute(text("""SELECT id,price_id,max_units,status,stage_reuse_key FROM ai_cost_reservations
             WHERE task_id=:id AND task_attempt=:attempts AND call_key=:call_key"""),{**task,"call_key":call_key}).mappings().one_or_none()
         if prior:
-            if prior["price_id"]!=price_id or prior["max_units"]!=units:
+            if prior["price_id"]!=price_id or prior["max_units"]!=units or prior["stage_reuse_key"]!=identity.reuse_key:
                 raise ValueError("Conflicting reservation identity")
             return prior["id"] if prior["status"]=="reserved" else None
+        # A crash or ambiguous prior submission must not silently trigger a
+        # second paid call. Reconcile or release the prior reservation first.
+        if db.execute(text("""SELECT EXISTS(SELECT 1 FROM ai_cost_reservations
+            WHERE task_id=:id AND call_key=:call_key AND status IN ('reserved','submitted','ambiguous'))"""),
+            {**task,"call_key":call_key}).scalar_one():
+            return None
         w,r=_budget_rows(db,task["workspace_id"],identity.job_id)
         if not w or not r:
             return None
-        if any(b["spent_usd"]+b["reserved_usd"]+total>b["cap_usd"] for b in (w,r)):
+        if any(_exceeds(b,delta_reserved=total) for b in (w,r)):
             db.execute(text("UPDATE analysis_runs SET budget_approved=false,updated_at=now() WHERE job_id=:j"),{"j":identity.job_id})
             db.commit()
             return None
         params={**task,"job":identity.job_id,"price":price_id,"units":json.dumps(units),
-                "direct":direct,"total":total,"call_key":call_key}
+                "direct":direct,"total":total,"call_key":call_key,"reuse_key":identity.reuse_key}
         rid=db.execute(text("""INSERT INTO ai_cost_reservations(task_id,batch_id,workspace_id,connection_id,post_id,
-            comment_id,content_version,stage,job_id,task_attempt,lease_owner,call_key,price_id,max_units,max_direct_usd,reserved_usd,status)
+            comment_id,content_version,stage,job_id,task_attempt,lease_owner,call_key,stage_reuse_key,price_id,max_units,max_direct_usd,reserved_usd,status)
             VALUES(:id,:batch_id,:workspace_id,:connection_id,:post_id,:comment_id,:content_version,:pool,:job,
-            :attempts,:lease_owner,:call_key,:price,CAST(:units AS jsonb),:direct,:total,'reserved') RETURNING id"""),params).scalar_one()
+            :attempts,:lease_owner,:call_key,:reuse_key,:price,CAST(:units AS jsonb),:direct,:total,'reserved') RETURNING id"""),params).scalar_one()
         _change_counters(db,task["workspace_id"],identity.job_id,total,Decimal(0))
         db.commit()
         return rid
@@ -102,9 +113,13 @@ def mark_submitted(engine,identity,owner,reservation_id):
         task=_lock_task(db,identity.task_id,owner)
         if not task or _identity(db,task,identity.input_hash,identity.context_hash)!=identity:
             return False
+        w,r=_budget_rows(db,task["workspace_id"],identity.job_id)
+        if not w or not r or any(_exceeds(b) for b in (w,r)):
+            return False
         row=db.execute(text("""UPDATE ai_cost_reservations SET status='submitted',submitted_at=now()
             WHERE id=:rid AND task_id=:id AND task_attempt=:attempts AND lease_owner=:lease_owner
-                AND status='reserved' RETURNING id"""),{**task,"rid":reservation_id}).scalar_one_or_none()
+                AND stage_reuse_key=:reuse_key AND status='reserved' RETURNING id"""),
+            {**task,"rid":reservation_id,"reuse_key":identity.reuse_key}).scalar_one_or_none()
         db.commit()
         return row is not None
 
@@ -157,6 +172,8 @@ def settle_usage(engine,workspace,reservation_id,*,provider_request_id,actual_un
             return existing["id"]
         if row["status"] not in ("submitted","ambiguous"):
             return None
+        if not set(row["max_units"])<=set(units):
+            raise ValueError("Actual usage must account for every reserved unit")
         direct,markup,total=calculate(row["rates"],units,row["markup_eligible"])
         w,r=_budget_rows(db,workspace,row["job_id"])
         if not w or not r:
@@ -168,7 +185,7 @@ def settle_usage(engine,workspace,reservation_id,*,provider_request_id,actual_un
              "units":json.dumps(units),"direct":direct,"markup":markup,"total":total}).scalar_one()
         _change_counters(db,workspace,row["job_id"],-row["reserved_usd"],total)
         db.execute(text("UPDATE ai_cost_reservations SET status='settled',finished_at=now() WHERE id=:id"),{"id":reservation_id})
-        if any(b["spent_usd"]+b["reserved_usd"]-row["reserved_usd"]+total>b["cap_usd"] for b in (w,r)):
+        if any(_exceeds(b,delta_reserved=-row["reserved_usd"],delta_spent=total) for b in (w,r)):
             # Actual usage cannot be erased or rejected because estimates were low.
             db.execute(text("UPDATE analysis_runs SET budget_approved=false,updated_at=now() WHERE job_id=:j"),{"j":row["job_id"]})
         db.commit()
