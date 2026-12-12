@@ -21,6 +21,9 @@ class Settings(BaseSettings):
     facebook_redirect_uri: str = "http://localhost:3000/api/facebook/callback"
     facebook_graph_version: str = "v27.0"
     facebook_token_encryption_key: str = ""
+    ai_a1_enabled: bool = False  # Separate explicit evaluation/activation gate.
+    ai_a1_data_transfer_approved: bool = False  # Also requires scoped owner approval.
+    ai_openai_api_key: str = ""
     outbox_dispatch_enabled: bool = False  # Metadata-only dispatcher, never AI activation.
     media_storage_enabled: bool = False
     media_cleanup_enabled: bool = False  # Explicit reviewed operator cleanup only.
