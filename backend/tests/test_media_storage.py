@@ -47,3 +47,37 @@ def test_storage_put_is_conditional_and_verified():
     obj.client.head_object.return_value={**head,"ContentLength":1}
     with pytest.raises(media_storage.StorageError):
         obj.put_verified(key,BytesIO(payload),sha,len(payload),"image/gif")
+
+
+def test_verified_deletion_requires_unversioned_bucket_and_exact_metadata():
+    obj=media_storage.PrivateStorage.__new__(media_storage.PrivateStorage)
+    obj.bucket="private-ci"
+    obj.client=Mock()
+    sha="a"*64
+    key=media_storage.object_key("w","c",sha)
+    head={"ContentLength":6,"ContentType":"image/gif","Metadata":{"sha256":sha},"ETag":'"etag"'}
+    obj.client.get_bucket_versioning.return_value={"Status":"Suspended"}
+    with pytest.raises(media_storage.StorageError):
+        obj.delete_verified(key,sha,6,"image/gif")
+    obj.client.delete_object.assert_not_called()
+    obj.client.get_bucket_versioning.return_value={}
+    obj.client.head_object.return_value={**head,"Metadata":{"sha256":"b"*64}}
+    with pytest.raises(media_storage.StorageError):
+        obj.delete_verified(key,sha,6,"image/gif")
+    obj.client.delete_object.assert_not_called()
+    obj.client.head_object.side_effect=[head,ClientError({"Error":{"Code":"404"}},"HeadObject")]
+    obj.delete_verified(key,sha,6,"image/gif")
+    obj.client.delete_object.assert_called_once_with(Bucket="private-ci",Key=key,IfMatch='"etag"')
+
+
+def test_generation_keys_are_scoped_and_historical_key_remains_readable():
+    from uuid import uuid4
+    asset,other=uuid4(),uuid4()
+    sha="f"*64
+    old=media_storage.object_key("w","c",sha)
+    key=media_storage.object_key("w","c",sha,asset)
+    assert key!=old
+    assert media_storage.valid_object_key(old,"w","c",sha,asset)
+    assert media_storage.valid_object_key(key,"w","c",sha,asset)
+    assert not media_storage.valid_object_key(key,"w","c",sha,other)
+    assert not media_storage.valid_object_key(key,"other","c",sha,asset)

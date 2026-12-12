@@ -196,3 +196,72 @@ def test_capture_and_playback_real_s3_protocol(monkeypatch):
     finally:
         client.close()
         outsider.close()
+
+
+def test_retirement_erases_only_verified_generation_on_real_s3(monkeypatch):
+    from botocore.exceptions import ClientError
+    from app.media_cleanup import process_asset
+    url = urlsplit(os.environ.get("DATABASE_URL", ""))
+    assert (url.hostname, url.username, url.path) == (
+        "localhost", "safesphere_media_ci", "/safesphere_media_ci"
+    ), "Refusing storage integration on a non-disposable database"
+    settings=get_settings().model_copy(update={
+        "comment_ingestion_enabled":True,
+        "media_storage_enabled":True,"media_cleanup_enabled":True,
+        "media_s3_endpoint":"http://127.0.0.1:9000","media_s3_allow_local_http":True,
+        "media_s3_bucket":"safesphere-retirement-ci","media_s3_access_key":"media-ci-access",
+        "media_s3_secret_key":"media-ci-secret-only","facebook_token_encryption_key":Fernet.generate_key().decode(),
+    })
+    monkeypatch.setattr(ingestion,"get_settings",lambda:settings)
+    monkeypatch.setattr(stored_media,"get_settings",lambda:settings)
+    engine=get_engine()
+    store=PrivateStorage(settings)
+    store.client.create_bucket(Bucket=store.bucket)
+    client,workspace=account()
+    try:
+        connection,post=fixture_page(workspace,settings)
+        with Session(engine) as db:
+            db.get(SocialConnection,connection).retention_days=1
+            db.commit()
+        payload=base64.b64decode("R0lGODlhAgACAIEAAP8AAAAAAAAAAAAAACH/C05FVFNDQVBFMi4wAwEAAAAh+QQAFAAAACwAAAAAAgACAAAIBgABCAQQEAAh+QQBFAABACwAAAAAAgACAIEAAP8AAAAAAAAAAAAIBgABCAQQEAA7")
+        sha=hashlib.sha256(payload).hexdigest()
+        records=[{"id":"retirement-one","attachment":{"media_type":"gif","source_url":"https://scontent.fbcdn.net/synthetic"}}]
+        monkeypatch.setattr(ingestion_worker,"fetch_comment_batch",lambda *a,**k:{"comments":records,"next_cursor":None})
+        @contextmanager
+        def download(source,kind):
+            with BytesIO(payload) as stream:
+                yield stream,sha,len(payload),"image/gif"
+        assert client.post("/ingestion/jobs",json={"post_ids":[str(post)]},headers={"Origin":ORIGIN}).status_code==202
+        assert ingestion_worker.process_one_page(engine,settings)
+        assert process_one_media(engine,settings,downloader=download)
+        with Session(engine) as db:
+            row=db.execute(text("""SELECT a.id,a.storage_key,m.id AS media_id FROM media_assets a JOIN comment_media m ON m.asset_id=a.id
+                WHERE a.workspace_id=:w AND a.connection_id=:c"""),{"w":workspace,"c":connection}).mappings().one()
+            old=dict(row)
+        # Provider must actually enforce the conditional deletion contract.
+        with pytest.raises(ClientError) as wrong:
+            store.client.delete_object(Bucket=store.bucket,Key=old["storage_key"],IfMatch='"00000000000000000000000000000000"')
+        assert wrong.value.response["ResponseMetadata"]["HTTPStatusCode"]==412
+        assert store._head(old["storage_key"]) is not None
+        assert process_asset(engine,settings,workspace,connection,old["id"])=="blocked"
+        with Session(engine) as db:
+            db.execute(text("UPDATE media_assets SET created_at=now()-interval '2 days' WHERE id=:a"),{"a":old["id"]})
+            db.execute(text("UPDATE comment_media SET retention_until=now()-interval '1 day' WHERE asset_id=:a"),{"a":old["id"]})
+            db.commit()
+        assert process_asset(engine,settings,workspace,connection,old["id"])=="retired"
+        assert store._head(old["storage_key"]) is None
+        assert client.get(f"/media/{old['media_id']}/content").status_code==404
+        saved=client.get(f"/ingestion/posts/{post}/comments").json()["comments"]
+        assert saved[0]["attachment"]["source_url"] is None
+        # New occurrence of identical permitted bytes uses a fresh key, not a retired one.
+        records.append({"id":"retirement-two","attachment":{"media_type":"gif","source_url":"https://scontent.fbcdn.net/synthetic2"}})
+        assert client.post("/ingestion/jobs",json={"post_ids":[str(post)]},headers={"Origin":ORIGIN}).status_code==202
+        assert ingestion_worker.process_one_page(engine,settings)
+        assert process_one_media(engine,settings,downloader=download)
+        with Session(engine) as db:
+            fresh=db.execute(text("""SELECT storage_key FROM media_assets
+                WHERE workspace_id=:w AND connection_id=:c AND status='ready'"""),
+                {"w":workspace,"c":connection}).scalar_one()
+        assert fresh!=old["storage_key"] and store._head(fresh) is not None
+    finally:
+        client.close()

@@ -5,6 +5,13 @@ on:
     branches: [main]
     paths:
       - 'backend/benchmarks/**'
+      - 'backend/alembic/**'
+      - 'database/**'
+      - 'backend/app/ingestion.py'
+      - 'backend/app/stored_media.py'
+      - 'backend/app/media_*.py'
+      - 'backend/app/progress_statistics.py'
+      - 'backend/app/db.py'
       - '.github/workflows/scale.yml'
 jobs:
   scale:

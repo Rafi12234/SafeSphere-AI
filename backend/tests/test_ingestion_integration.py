@@ -637,6 +637,8 @@ def test_ss044_exact_version_capture_and_scoped_dedup(monkeypatch):
     from io import BytesIO
     from sqlalchemy import text
     from app.media_worker import process_one_media
+    from app.media_cleanup import process_asset, process_due_page
+    from app.media_storage import StorageError
     settings=get_settings().model_copy(update={"comment_ingestion_enabled":True,
         "media_storage_enabled":True,"media_s3_bucket":"private-ci","media_s3_access_key":"ci-access",
         "media_s3_secret_key":"ci-secret","media_s3_endpoint":"https://storage.invalid",
@@ -670,17 +672,128 @@ def test_ss044_exact_version_capture_and_scoped_dedup(monkeypatch):
             assert hashlib.sha256(value).hexdigest()==sha and len(value)==size
             self.objects.setdefault(key,value)
             assert self.objects[key]==value
+        def delete_verified(self,key,sha,size,mime):
+            if key in self.objects:
+                assert hashlib.sha256(self.objects[key]).hexdigest()==sha and len(self.objects[key])==size
+                del self.objects[key]
     for _ in range(4):
         assert process_one_media(engine,settings,storage_factory=MemoryStore,downloader=download)
     with Session(engine) as db:
         assert db.execute(text("SELECT count(*) FROM comment_media WHERE post_id=:p AND capture_status='ready' AND content_version=1"),{"p":post_id}).scalar_one()==4
         assert db.execute(text("SELECT count(*) FROM media_assets WHERE connection_id=:c AND status='ready'"),{"c":conn_id}).scalar_one()==3
     assert len(MemoryStore.objects)==3
+    # A read-only owner inventory never recommends a shared object for
+    # review while one occurrence remains live or a derivative is retained.
+    url=f"/lifecycle/connections/{conn_id}/media-retention"
+    outsider,_=account()
+    assert outsider.get(url).status_code==404
+    outsider.close()
+    with Session(engine) as db:
+        assets={row["mime_type"]:row["id"] for row in db.execute(text(
+            "SELECT id,mime_type FROM media_assets WHERE connection_id=:c"),{"c":conn_id}).mappings()}
+        db.execute(text("UPDATE media_assets SET created_at=now()-interval '8 days' WHERE connection_id=:c"),{"c":conn_id})
+        db.execute(text("""UPDATE comment_media SET retention_until=now()-interval '1 day'
+            WHERE id IN (SELECT id FROM comment_media WHERE asset_id=:a ORDER BY id LIMIT 1)"""),{"a":assets["image/jpeg"]})
+        db.execute(text("UPDATE comment_media SET retention_until=now()-interval '1 day' WHERE asset_id IN (:gif,:video)"),
+                   {"gif":assets["image/gif"],"video":assets["video/mp4"]})
+        db.execute(text("""INSERT INTO media_derivatives(asset_id,workspace_id,connection_id,kind,processor_version,
+            parameters_hash,storage_key,sha256_hex,file_size_bytes)
+            VALUES (:a,:w,:c,'thumbnail','ci','aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa',
+            :key,'bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb',1)"""),
+            {"a":assets["image/gif"],"w":workspace,"c":conn_id,"key":"synthetic-derivative-"+str(conn_id)})
+        db.commit()
+    result=client.get(url).json()
+    assert result["automatic_purge"] is False and result["deletion_performed"] is False
+    reasons={item["id"]:item["review_reason"] for item in result["assets"]}
+    assert reasons=={str(assets["image/jpeg"]):"live_or_inflight_reference",
+                     str(assets["image/gif"]):"dependent_data",str(assets["video/mp4"]):"operator_review"}
+    assert all("storage_key" not in item and "sha256_hex" not in item for item in result["assets"])
+    page=client.get(url+"?limit=1").json()
+    assert page["has_more"] and page["next_after_id"]
+    following=client.get(url+"?limit=2&after_id="+page["next_after_id"]).json()
+    assert not following["has_more"] and len(following["assets"])==2
+    assert page["assets"]+following["assets"]==result["assets"]
+    assert client.get(url+"?limit=101").status_code==422
+    with Session(engine) as db:
+        db.get(SocialConnection,conn_id).retention_days=None
+        db.commit()
+    assert all(item["review_reason"]=="policy_not_set" for item in client.get(url).json()["assets"])
+    with Session(engine) as db:
+        db.get(SocialConnection,conn_id).retention_days=7
+        db.commit()
+    assert len(MemoryStore.objects)==3  # inventory performs no storage mutations
+    cleanup=settings.model_copy(update={"media_cleanup_enabled":True})
+    video_asset=assets["video/mp4"]
+    assert process_asset(engine,settings,workspace,conn_id,video_asset,storage_factory=MemoryStore)=="disabled"
+    assert process_asset(engine,cleanup,uuid4(),conn_id,video_asset,storage_factory=MemoryStore)=="blocked"
+    assert process_asset(engine,cleanup,workspace,conn_id,assets["image/jpeg"],storage_factory=MemoryStore)=="blocked"
+    assert process_asset(engine,cleanup,workspace,conn_id,assets["image/gif"],storage_factory=MemoryStore)=="blocked"
+    with Session(engine) as db:
+        old_key=db.execute(text("SELECT storage_key FROM media_assets WHERE id=:id"),{"id":video_asset}).scalar_one()
+        old_media=db.execute(text("SELECT id FROM comment_media WHERE asset_id=:id"),{"id":video_asset}).scalar_one()
+    class UnavailableStore(MemoryStore):
+        def delete_verified(self,*args):
+            raise StorageError("synthetic unavailable")
+    assert process_asset(engine,cleanup,workspace,conn_id,video_asset,storage_factory=UnavailableStore)=="retry"
+    assert old_key in MemoryStore.objects
+    assert client.get(f"/media/{old_media}/content").status_code==404
+    with Session(engine) as db:
+        state=db.execute(text("SELECT status,cleanup_error FROM media_assets WHERE id=:id"),{"id":video_asset}).one()
+        assert state.status=="retiring" and state.cleanup_error
+        assert db.execute(text("SELECT capture_status FROM comment_media WHERE id=:id"),{"id":old_media}).scalar_one()=="expired"
+        db.execute(text("UPDATE media_assets SET cleanup_due_at=now()-interval '1 second' WHERE id=:id"),{"id":video_asset})
+        db.commit()
+    assert process_asset(engine,cleanup,workspace,conn_id,video_asset,storage_factory=MemoryStore)=="retired"
+    assert old_key not in MemoryStore.objects
+    assert process_asset(engine,cleanup,workspace,conn_id,video_asset,storage_factory=MemoryStore)=="not_due"
+    # Same bytes on a different occurrence use a new immutable generation.
+    rows.append(record("six","video"))
+    assert client.post("/ingestion/jobs",json={"post_ids":[str(post_id)]},headers={"Origin":ORIGIN}).status_code==202
+    assert ingestion_worker.process_one_page(engine,settings)
+    assert process_one_media(engine,settings,storage_factory=MemoryStore,downloader=download)
+    with Session(engine) as db:
+        generations=db.execute(text("SELECT id,storage_key,status FROM media_assets WHERE connection_id=:c AND mime_type='video/mp4'"),
+                               {"c":conn_id}).mappings().all()
+        assert len(generations)==2
+        active=next(row for row in generations if row["status"]=="ready")
+        assert active["id"]!=video_asset and active["storage_key"]!=old_key
+        assert active["storage_key"] in MemoryStore.objects
+        # A delayed upload to the old generation is removed by tombstone reconciliation,
+        # without touching the new generation.
+        MemoryStore.objects[old_key]=payloads["video"][0]
+        db.execute(text("UPDATE media_assets SET cleanup_due_at=now()-interval '1 second' WHERE id=:id"),{"id":video_asset})
+        db.commit()
+    # Scan at most two candidates per call and advance an opaque asset cursor.
+    totals={}
+    after=None
+    for _ in range(3):
+        result=process_due_page(engine,cleanup,workspace,conn_id,after=after,limit=2,storage_factory=MemoryStore)
+        assert result["status"]=="scanned" and sum(result["counts"].values())<=2
+        for outcome,count in result["counts"].items():
+            totals[outcome]=totals.get(outcome,0)+count
+        if not result["has_more"]:
+            break
+        after=UUID(result["next_after_id"])
+    assert totals=={"retired":1,"blocked":3}
+    assert old_key not in MemoryStore.objects and active["storage_key"] in MemoryStore.objects
+    assert len(MemoryStore.objects)==3
+    # A direct new dependency cannot attach itself to the retired generation.
+    from sqlalchemy.exc import IntegrityError
+    with Session(engine) as db:
+        with pytest.raises(IntegrityError):
+            db.execute(text("""INSERT INTO media_derivatives(asset_id,workspace_id,connection_id,kind,processor_version,
+                parameters_hash,storage_key,sha256_hex,file_size_bytes)
+                VALUES (:a,:w,:c,'thumbnail','ci','aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa',
+                :key,'bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb',1)"""),
+                {"a":video_asset,"w":workspace,"c":conn_id,"key":"must-not-attach-"+str(conn_id)})
+        db.rollback()
+
+
     # Re-observation never creates a duplicate occurrence.
     assert client.post("/ingestion/jobs",json={"post_ids":[str(post_id)]},headers={"Origin":ORIGIN}).status_code==202
     assert ingestion_worker.process_one_page(engine,settings)
     with Session(engine) as db:
-        assert db.execute(text("SELECT count(*) FROM comment_media WHERE post_id=:p"),{"p":post_id}).scalar_one()==4
+        assert db.execute(text("SELECT count(*) FROM comment_media WHERE post_id=:p"),{"p":post_id}).scalar_one()==5
     assert client.delete("/facebook/connection",params={"connection_id":str(conn_id)},headers={"Origin":ORIGIN}).status_code==200
     assert not process_one_media(engine,settings,storage_factory=MemoryStore,downloader=download)
     client.close()

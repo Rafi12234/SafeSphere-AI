@@ -7,7 +7,7 @@ from sqlalchemy import select,text
 from sqlalchemy.orm import Session
 
 from .media_download import download_media,MediaUnavailable,MediaRetry
-from .media_storage import PrivateStorage,StorageError,storage_configured,object_key
+from .media_storage import PrivateStorage,StorageError,storage_configured,object_key,valid_object_key
 from .models import SocialConnection,SocialComment,Workspace
 
 MAX_ATTEMPTS=5
@@ -69,7 +69,8 @@ def _fail(engine,e,status,error):
             db.commit()
 
 def _reserve(engine,e,credential,sha,size,mime):
-    key=object_key(e["workspace_id"],e["connection_id"],sha)
+    new_id=uuid4()
+    key=object_key(e["workspace_id"],e["connection_id"],sha,new_id)
     with Session(engine) as db:
         scope=_scope(db,e,lock=True)
         if not _leased(db,e):
@@ -78,13 +79,16 @@ def _reserve(engine,e,credential,sha,size,mime):
             _finish(db,e,"cancelled","Comment version or authorization changed")
             db.commit()
             return None
-        asset=db.execute(text("""INSERT INTO media_assets(workspace_id,connection_id,sha256_hex,storage_key,mime_type,file_size_bytes)
-            VALUES (:w,:c,:sha,:key,:mime,:size)
-            ON CONFLICT(workspace_id,connection_id,sha256_hex) DO UPDATE SET sha256_hex=excluded.sha256_hex
+        asset=db.execute(text("""INSERT INTO media_assets(id,workspace_id,connection_id,sha256_hex,storage_key,mime_type,file_size_bytes)
+            VALUES (:id,:w,:c,:sha,:key,:mime,:size)
+            ON CONFLICT(workspace_id,connection_id,sha256_hex) WHERE status IN ('reserved','ready')
+            DO UPDATE SET sha256_hex=excluded.sha256_hex
             RETURNING id,storage_key,mime_type,file_size_bytes"""),
-            {"w":e["workspace_id"],"c":e["connection_id"],"sha":sha,"key":key,"mime":mime,"size":size}).mappings().one()
-        if (asset["storage_key"],asset["mime_type"],asset["file_size_bytes"])!=(key,mime,size):
+            {"id":new_id,"w":e["workspace_id"],"c":e["connection_id"],"sha":sha,"key":key,"mime":mime,"size":size}).mappings().one()
+        if ((asset["mime_type"],asset["file_size_bytes"])!=(mime,size)
+                or not valid_object_key(asset["storage_key"],e["workspace_id"],e["connection_id"],sha,asset["id"])):
             raise StorageError("Asset metadata conflict")
+        key=asset["storage_key"]
         # Persist the reference before external upload. Crash/revocation leaves a
         # tracked reservation, never an untraceable object.
         db.execute(text("UPDATE comment_media SET asset_id=:asset WHERE id=:id"),{"asset":asset["id"],"id":e["id"]})
@@ -101,7 +105,13 @@ def _complete(engine,e,credential,asset,key,sha,size,mime):
             db.commit()
             return False
         now=datetime.now(timezone.utc)
-        db.execute(text("UPDATE media_assets SET status='ready',ready_at=coalesce(ready_at,:now) WHERE id=:asset"),{"now":now,"asset":asset})
+        updated=db.execute(text("""UPDATE media_assets SET status='ready',ready_at=coalesce(ready_at,:now)
+            WHERE id=:asset AND workspace_id=:w AND connection_id=:c AND storage_key=:key
+              AND status IN ('reserved','ready')"""),{"now":now,"asset":asset,"w":e["workspace_id"],"c":e["connection_id"],"key":key})
+        if updated.rowcount!=1:
+            _finish(db,e,"cancelled","Asset generation retired")
+            db.commit()
+            return False
         db.execute(text("""UPDATE comment_media SET storage_key=:key,sha256_hex=:sha,mime_type=:mime,file_size_bytes=:size,
             captured_at=:now,retention_until=:expiry,source_url=NULL WHERE id=:id AND asset_id=:asset"""),
             {"key":key,"sha":sha,"mime":mime,"size":size,"now":now,"expiry":now+timedelta(days=scope[0].retention_days),"id":e["id"],"asset":asset})
@@ -155,6 +165,8 @@ def run_worker(*,check_only=False):
     engine=get_engine()
     try:
         check_worker_ready(engine,settings)
+        with engine.connect() as db:
+            db.execute(text("SELECT cleanup_due_at FROM media_assets LIMIT 0"))
     except Exception:
         raise SystemExit("Media worker schema/configuration preflight failed") from None
     if check_only:
