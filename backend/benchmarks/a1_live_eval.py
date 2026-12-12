@@ -90,10 +90,11 @@ def _write_new(path,data):
         file.write(json.dumps(data,ensure_ascii=False,indent=2,allow_nan=False)+"\n")
         file.flush();os.fsync(file.fileno())
 
-def execute(document,settings,directory,*,split="dev",client_factory=None):
+def execute(document,settings,directory,*,split="dev",client_factory=None,review_bundle=None):
     # Corpus is the fixed authored seed only. Never read arbitrary comment
     # files, provider data, or a database in this paid diagnostic.
-    rows=corpus()
+    from .reviewed_evaluation import load_bundle
+    rows=corpus() if review_bundle is None else load_bundle(review_bundle)
     preview=plan(document,rows,split)
     approval,rates,cap,worst=reviewed_config(document)
     if not key_configured(settings):
@@ -169,10 +170,13 @@ def main():
     parser.add_argument("--split",choices=("dev","test"),default="dev")
     parser.add_argument("--execute",action="store_true",help="Explicitly authorize paid synthetic evaluation")
     parser.add_argument("--run-name",help="New unique run name under ignored eval_runs/")
+    parser.add_argument("--review-bundle",type=Path)
     args=parser.parse_args()
     try:
         document=json.loads(args.config.read_text(encoding="utf-8"))
-        preview=plan(document,corpus(),args.split)
+        from .reviewed_evaluation import load_bundle
+        bundle=json.loads(args.review_bundle.read_text(encoding="utf-8")) if args.review_bundle else None
+        preview=plan(document,corpus() if bundle is None else load_bundle(bundle),args.split)
         if not args.execute:
             print(json.dumps(preview,indent=2));return
         if not args.run_name or not re.fullmatch(r"[A-Za-z0-9_-]{1,64}",args.run_name):
@@ -182,7 +186,7 @@ def main():
         root.mkdir(mode=0o700,exist_ok=True)
         if root.is_symlink():
             raise ValueError("Invalid run directory")
-        result=execute(document,get_settings(),root/args.run_name,split=args.split)
+        result=execute(document,get_settings(),root/args.run_name,split=args.split,review_bundle=bundle)
         print(json.dumps(result["execution"],indent=2))
         if result["execution"]["status"]!="completed":
             raise SystemExit(2)
