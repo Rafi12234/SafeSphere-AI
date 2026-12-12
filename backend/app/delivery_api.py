@@ -70,6 +70,7 @@ def export(case_id:UUID,report_id:UUID,ident:UUID,payload:Export,request:Request
     db.expire_all()
     if delivery.scope(db,request,case_id)!=(a,w,c,sid):raise HTTPException(409,"Session changed")
     row,r=delivery.export_fence(db,w,c,a,sid,case_id,report_id,ident,payload.expected_package_hash,payload.approval_id)
+    if r["document_sha256"]!=h or r["document_size"]!=size:raise HTTPException(409,"Report changed")
     rid=delivery.export_receipt(db,row,payload.approval_id,payload.request_id);db.commit()
     return Response(raw,media_type="application/pdf",headers={"Content-Disposition":f'attachment; filename="safesphere-package-{ident}.pdf"',
         "X-SafeSphere-Receipt":str(rid),"Cache-Control":"private, no-store","X-Content-Type-Options":"nosniff"})
