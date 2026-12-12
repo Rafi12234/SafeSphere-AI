@@ -139,9 +139,12 @@ def case_row(db,w,c,case):
         {"case":case,"w":w,"c":c}).mappings().one_or_none()
 
 def evidence_rows(db,w,c,case,after=None,limit=25):
-    rows=db.execute(text("""SELECT e.id,e.sha256_hex,e.snapshot_manifest,e.retention_until,e.comment_id,e.content_version,
+    rows=db.execute(text("""SELECT e.id,e.sha256_hex,e.snapshot_manifest,
+        least(e.retention_until,cv.observed_at+make_interval(days=>coalesce(conn.retention_days,0))) AS retention_until,e.comment_id,e.content_version,
         (sc.current_version=e.content_version AND sc.source_status='available') AS source_current
         FROM evidence_items e JOIN social_comments sc ON sc.id=e.comment_id AND sc.workspace_id=e.workspace_id AND sc.connection_id=e.connection_id
+        JOIN comment_versions cv ON cv.comment_id=e.comment_id AND cv.version=e.content_version AND cv.workspace_id=e.workspace_id AND cv.connection_id=e.connection_id AND cv.post_id=e.post_id
+        JOIN social_connections conn ON conn.id=e.connection_id AND conn.workspace_id=e.workspace_id
         WHERE e.case_id=:case AND e.workspace_id=:w AND e.connection_id=:c
         AND (CAST(:after AS uuid) IS NULL OR e.id>CAST(:after AS uuid)) ORDER BY e.id LIMIT :limit"""),
         {"case":case,"w":w,"c":c,"after":after,"limit":limit+1}).mappings().all()

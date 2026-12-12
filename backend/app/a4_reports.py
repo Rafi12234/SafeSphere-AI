@@ -48,6 +48,8 @@ def enqueue(db,w,c,actor,case,request,settings):
     if old:
         if old["request_hash"]!=req_hash:raise ValueError("Request ID already used")
         return old["id"]
+    if db.execute(text("SELECT EXISTS(SELECT 1 FROM a4_report_jobs WHERE case_id=:case AND status IN ('pending','submitted','ambiguous','rendering'))"),{"case":case}).scalar_one():
+        raise ValueError("Existing report job needs completion or operator reconciliation")
     rows,_=evidence.evidence_rows(db,w,c,case,limit=25);selected=set(request["evidence_ids"])
     items=[plain(x) for x in rows if str(x["id"]) in selected]
     if not 1<=len(selected)<=10 or len(selected)!=len(request["evidence_ids"]) or len(items)!=len(selected) or any(x["status"]!="available" for x in items):
@@ -94,6 +96,14 @@ def _update(db,ident,status,error=None):
 def claim(engine,settings,workspace=None,job=None):
     owner=uuid4().hex
     with Session(engine) as db:
+        # A lost paid dispatch response cannot be safely repeated. Expired
+        # submission latches are made visible as ambiguous holds, not retries.
+        lost=db.execute(text("""SELECT id FROM a4_report_jobs WHERE status='submitted' AND lease_until<now()
+            AND (CAST(:w AS uuid) IS NULL OR workspace_id=CAST(:w AS uuid))
+            AND (CAST(:j AS uuid) IS NULL OR id=CAST(:j AS uuid)) ORDER BY created_at,id LIMIT 1 FOR UPDATE SKIP LOCKED"""),
+            {"w":workspace,"j":job}).scalar_one_or_none()
+        if lost:
+            _update(db,lost,"ambiguous","submission_lease_expired");db.commit();return {"status":"ambiguous"}
         hint=db.execute(text("""SELECT id,workspace_id,connection_id FROM a4_report_jobs
             WHERE status IN ('pending','rendering') AND (lease_until IS NULL OR lease_until<now())
             AND (CAST(:w AS uuid) IS NULL OR workspace_id=CAST(:w AS uuid))
@@ -146,7 +156,9 @@ def settle(engine,row,raw):
         db.execute(text("""UPDATE ai_workspace_budgets SET reserved_usd=reserved_usd-:reserve,spent_usd=spent_usd+:total
             WHERE workspace_id=:w"""),{"reserve":current["reserved_usd"],"total":total,"w":row["workspace_id"]})
         db.execute(text("UPDATE a4_report_jobs SET reserved_usd=0 WHERE id=:id"),{"id":row["id"]})
-        if focus is None:_update(db,row["id"],"failed","invalid_provider_output")
+        if total>current["max_charge_usd"] or total>current["reserved_usd"]:
+            focus=None;_update(db,row["id"],"failed","actual_usage_exceeded_reservation")
+        elif focus is None:_update(db,row["id"],"failed","invalid_provider_output")
         else:
             db.execute(text("""UPDATE a4_report_jobs SET status='rendering',focus=CAST(:focus AS jsonb),
                 lease_owner=NULL,lease_until=NULL,updated_at=now() WHERE id=:id"""),{"focus":dump(focus),"id":row["id"]})
@@ -181,7 +193,7 @@ def render_job(engine,settings,row,*,storage_factory=PrivateStorage):
             "focus":current["focus"]["focus"],"a4_selection":current["focus"],"renderer":report_pdf.RENDERER}
         # Store the stable version in the job before network; subsequent retry
         # may only render identical bytes or require operator recovery.
-        old=dict(current);db.commit()
+        db.commit()
     try:
         raw=report_pdf.render(manifest);hash=sha256(raw).hexdigest();size=len(raw)
         key=report_key(row["workspace_id"],row["connection_id"],row["report_id"],hash)
@@ -216,7 +228,7 @@ def render_job(engine,settings,row,*,storage_factory=PrivateStorage):
             evidence.audit(db,row["workspace_id"],row["actor_user_id"],"report_created",row["case_id"],report_id=str(row["report_id"]),sha256=hash)
             db.commit()
         return "ready"
-    except (ValueError,StorageError,OSError,RuntimeError,ImportError):
+    except (ValueError,StorageError,OSError,RuntimeError,ImportError,KeyError,TypeError):
         with Session(engine) as db:
             # No paid retry. Preserve known object descriptor for operator cleanup.
             db.execute(text("""UPDATE a4_report_jobs SET status='failed',error_code='render_or_storage_failed',lease_owner=NULL,lease_until=NULL
@@ -227,7 +239,7 @@ def process_one(engine,settings,workspace=None,job=None,*,client_factory=None,st
     if not settings.ai_reports_enabled:return "disabled"
     row=claim(engine,settings,workspace,job)
     if not row:return "idle"
-    if row["status"]=="failed":return "failed"
+    if row["status"] in ("failed","ambiguous"):return row["status"]
     if row["status"]=="submitted":
         try:
             raw=a1_provider.send_request(settings,row["body"],row["id"],client_factory=client_factory)

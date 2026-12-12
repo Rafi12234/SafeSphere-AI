@@ -42,6 +42,7 @@ CREATE TABLE a4_report_jobs (
  CHECK((pdf_key IS NULL AND pdf_sha256 IS NULL AND pdf_size IS NULL) OR
        (pdf_key IS NOT NULL AND pdf_sha256 ~ '^[0-9a-f]{64}$' AND pdf_size BETWEEN 1 AND 8388608))
 );
+CREATE UNIQUE INDEX uq_a4_active_case ON a4_report_jobs(case_id) WHERE status IN ('pending','submitted','ambiguous','rendering');
 CREATE INDEX ix_a4_job_due ON a4_report_jobs(status,created_at,id) WHERE status IN ('pending','rendering');
 CREATE INDEX ix_a4_case_jobs ON a4_report_jobs(case_id,workspace_id,connection_id,id);
 CREATE TABLE ai_report_cost_events (
