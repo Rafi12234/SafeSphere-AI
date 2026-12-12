@@ -59,7 +59,7 @@
 | SS-018 M5 | CODED/TESTED #51 — real per-post launch, control and result interface; live verification pending | 017,048,051 | Real one-click analysis/results UI, simple progress, Pause/Resume/Stop monitoring, current edited result, cost/coverage, separate demo |
 | SS-020 M3/M4 | CODED/TESTED #52 — real incident projection and review API; live verification pending | 016,019 | A3 incremental scoped grouping, review state and evidence links, no name-only inference |
 | SS-021 M5 | CODED/TESTED #53 — real incident and evidence review UI; live verification pending | 018,020 | Real finding/incident/media review UI, corrections and safe disclosure |
-| SS-049 M3/M1 | PARTIAL — offline adapter/decoder throughput and cost scenario; real sample and integrated load pending | 016,019,017 | AI throughput and unit-cost benchmark via mocks and approved real sample, sequential barrier bottleneck and batch quality; 1M budget scenario |
+| SS-049 M3/M1 | CODED — offline + persisted mixed-media benchmark, real paid sample pending | 016,019,017 | AI throughput and unit-cost benchmark via mocks and approved real sample, sequential barrier bottleneck and batch quality; 1M budget scenario |
 
 ## G4 — Evidence, Bangladesh RAG and reports
 
@@ -222,3 +222,5 @@ SS-016 stronger-model escalation: separately reviewed primary/stronger route pin
 SS-016 escalation integration covers two actual mock provider model identities and separate exact ledger receipts, conservative disagreement, one benign item without escalation, and a bound-but-disabled item remaining partial. #56 merged 05141e8d661d7369a161acc6e1b83b1261f6fb9e (CI 48972682619, storage 48972682582, scale 48972682585 all green). #57 merged 2f9ecd36a1e0bde9a86fec855061e5253d185708 (172 backend / 11 frontend, CI 48973680131, storage 48973680101, scale 48973680087 passed). No activation.
 
 SS-015: blind export, two reviewer attestations and independent conflict adjudication tied to exact seed hash; comparison with explicit thresholds and no automatic promotion. Text candidate runner accepts verified reviewed bundle; visual diagnostic generates local image/GIF/video, uses same decoder/adapter, records actual response usage and fails closed on ambiguity. Synthetic fixtures only, independent human judgments and approved real candidate scores still pending. #58 merged 110f68f74e9b246609a2851bc4a50a9106c6cc37; all three checks passed.
+
+SS-049 integrated benchmark: disposable PostgreSQL/S3, 2 sequential 100-member historical pages, 1 fresh event, concurrent modality pools with actual adapters and generated media, fusion barrier, exact synthetic usage/cost receipts and incomplete sampled-video reporting. CI pending; real provider latency, quality and pricing not inferred.
