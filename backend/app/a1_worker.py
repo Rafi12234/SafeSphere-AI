@@ -76,7 +76,9 @@ def _defer_unspent(engine,task):
             return
         db.execute(text("""UPDATE processing_tasks t SET status='retry',
             lease_owner=NULL,lease_until=NULL,available_at=now()+interval '15 seconds',
-            attempts=greatest(0,attempts-1),last_error='Awaiting approved configuration or budget'
+            attempts=CASE WHEN EXISTS(SELECT 1 FROM ai_cost_reservations rr
+                WHERE rr.task_id=t.id AND rr.task_attempt=t.attempts) THEN attempts
+                ELSE greatest(0,attempts-1) END,last_error='Awaiting approved configuration or budget'
             WHERE t.id=:id AND NOT EXISTS(SELECT 1 FROM ai_cost_reservations r
                WHERE r.task_id=t.id AND r.status IN ('reserved','submitted','ambiguous','settled'))"""),row)
         db.commit()

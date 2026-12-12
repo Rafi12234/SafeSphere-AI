@@ -10,6 +10,9 @@ from cryptography.fernet import Fernet
 from sqlalchemy import text
 from sqlalchemy.orm import Session
 from app import a1_provider as adapter
+from app.a1_worker import readiness,process_one_text
+from app.ai_costs import settle_usage,reserve_call
+from app.ai_text import prepare_text_stage
 from app.ai_text import build_input
 from app.ai_results import digest,current_results
 from app.comment_versions import persist_page
@@ -75,7 +78,10 @@ def test_approved_adapter_gates_paid_usage_and_ambiguous_failure():
         db.execute(text("""INSERT INTO analysis_run_models(job_id,stage,model_revision_id,prompt_key,policy_key,extractor_key) VALUES(:j,'text',:m,:prompt,:policy,:extractor)"""),keys)
         db.execute(text("""INSERT INTO ai_run_budgets(job_id,workspace_id,connection_id,post_id,cap_usd,approved_at) VALUES(:j,:w,:c,:p,10,now())"""),keys)
         insert_batch(db,job,members,now,lane="history",page_number=1);db.commit()
-    first=claim_task(engine,"text",workspace_id=w,real_only=True)
+    assert readiness(engine,settings)["configured"]
+    assert process_one_text(engine,settings,w,j)=="idle"  # No approval yet.
+    assert process_one_text(engine,settings.model_copy(update={"ai_openai_api_key":""}),w,j)=="disabled"
+    first=claim_task(engine,"text",workspace_id=w,real_only=True,job_id=j)
     calls=[]
     def transport(request):
         assert str(request.url)==adapter.ENDPOINT and request.headers["authorization"]=="Bearer synthetic-ci-key"
@@ -103,12 +109,16 @@ def test_approved_adapter_gates_paid_usage_and_ambiguous_failure():
         assert tuple(cost)==(Decimal("0.00162"),Decimal("0.000486"),Decimal("0.002106"))
         assert current_results(db,w,c,p,j,first["comment_id"])[0]["payload"]["primary_label"]=="safe"
     assert reconcile_run(engine,j)==0
-    second=claim_task(engine,"text",workspace_id=w,real_only=True)
     def timeout(request):
         calls.append("timeout")
         raise httpx.ReadTimeout("synthetic",request=request)
     ambiguous=lambda:httpx.Client(transport=httpx.MockTransport(timeout))
-    assert adapter.execute_claimed_text(engine,settings,second["id"],second["lease_owner"],client_factory=ambiguous)=="ambiguous"
+    assert process_one_text(engine,settings,w,j,client_factory=ambiguous)=="ambiguous"
+    assert process_one_text(engine,settings,w,j,client_factory=factory)=="idle"
+    with Session(engine) as db:
+        second=db.execute(text("""SELECT t.* FROM processing_tasks t JOIN ai_cost_reservations r ON r.task_id=t.id
+            WHERE r.job_id=:j AND r.status='ambiguous'"""),keys).mappings().one()
+        reservation=db.execute(text("SELECT id FROM ai_cost_reservations WHERE task_id=:task"),{"task":second["id"]}).scalar_one()
     assert adapter.execute_claimed_text(engine,settings,second["id"],second["lease_owner"],client_factory=factory)=="blocked"
     assert len(calls)==2
     with Session(engine) as db:
@@ -116,4 +126,19 @@ def test_approved_adapter_gates_paid_usage_and_ambiguous_failure():
         assert db.execute(text("SELECT reserved_usd FROM ai_workspace_budgets WHERE workspace_id=:w"),keys).scalar_one()>0
         assert current_results(db,w,c,p,j,second["comment_id"])==[]
     assert reconcile_run(engine,j)==0
+    # Recover measured usage after a lost response; no result is invented.
+    event=settle_usage(engine,w,reservation,provider_request_id="resp_reconciled_"+uuid4().hex,
+        actual_units={"input_tokens":80,"cached_input_tokens":20,"output_tokens":40})
+    assert event
+    with Session(engine) as db:
+        db.execute(text("UPDATE processing_tasks SET lease_until=now()-interval '1 second' WHERE id=:task"),{"task":second["id"]})
+        db.commit()
+    assert claim_task(engine,"text",workspace_id=w,real_only=True,job_id=j) is None
+    assert process_one_text(engine,settings,w,j,client_factory=factory)=="idle"
+    # Even a generic internal reclaim cannot reserve the same paid attempt.
+    reclaimed=claim_task(engine,"text",workspace_id=w,job_id=j)
+    identity,_=prepare_text_stage(engine,reclaimed["id"],reclaimed["lease_owner"])
+    assert reserve_call(engine,identity,reclaimed["lease_owner"],price_id=price,
+        max_units={"input_tokens":32768,"cached_input_tokens":0,"output_tokens":1024}) is None
+    assert len(calls)==2
     client.close()
