@@ -70,16 +70,16 @@
 | SS-024 M4/M1 | CODED/TESTED #63 — exact-span FTS and pgvector retrieval; live corpus pending | 023 | Parser/chunks/FTS+pgvector, versioned index, hybrid retrieval |
 | SS-025 M4/M3 | CODED/TESTED #64 — exact citation verification and abstention; legal quality review pending | 024 | Citation verification, freshness and abstention, adversarial eval |
 | SS-026 M4 | CODED/TESTED #65 — report jobs, A4 metering and private PDF | 022,025 | A4 report writer, versioned Bengali-capable PDF, manifest/hash, source citations |
-| SS-027 M5 | CODED — case selection, report UI and exact-version review; CI pending | 022,026 | Cases UI, evidence preview, PDF download, report comparison/review |
+| SS-027 M5 | CODED/TESTED #68/#69 — case selection, report UI and exact-version review | 022,026 | Cases UI, evidence preview, PDF download, report comparison/review |
 
 ## G5 — MCP, A5, notifications and approved delivery
 
 | Task / DRI | Status | Depends | Deliverable and exit |
 |---|---|---|---|
-| SS-028 M2/M4/M1 | TODO | 012,021,025,026 | Three typed logical MCP servers; Social read tools may develop earlier after G1; scoped ACL, audit and injection tests |
+| SS-028 M2/M4/M1 | PARTIAL — typed read-only gateway; CI pending; controlled draft/run tools follow | 012,021,025,026 | Three typed logical MCP servers; Social read tools may develop earlier after G1; scoped ACL, audit and injection tests |
 | SS-029 M4/M3 | TODO | 028 | A5 grounded copilot, bounded tools, revision proposals, no send capability |
 | SS-030 M2/M1 | TODO | 029 | Telegram link/verified inbox, notification/feedback, safe deep links |
-| SS-031 M2/M1 | EXTERNAL/TODO | 030 | WhatsApp Business integration subject to provider approval/templates/consent |
+| SS-031 M2/M1 | DEFERRED — owner chose Telegram only | 030 | WhatsApp Business integration subject to provider approval/templates/consent |
 | SS-032 M4/M5 | TODO | 026,029,030 | Multi-turn review and immutable new report versions |
 | SS-033 M1/M4 | TODO | 032 | Step-up exact package approval, audited manual export default, supported delivery only if verified official channel |
 | SS-034 M5 | TODO | 032,033 | Approval/revoke/receipt UI, distinguish sent vs accepted; negative tests |
@@ -240,3 +240,5 @@ SS-026 tests include actual Bengali PDF font embedding and extraction, immutable
 SS-027: Cases screen selects exact current incident evidence, opens scoped immutable case, previews retained snapshot media through full-hash verified private streaming, prepares local/approved A4 draft with user note/date/public legal terms, job progress, report version preview/comparison/download and exact hash-bound internal review. New version supersedes earlier review; no external delivery. UI permission and selection tests, optimistic review and cross-tenant tests. CI pending.
 
 SS-026 #65 merged at 54a11dc983eb8baf6b3b05f552f5d2d0fb06e589; standard CI 48990334759, storage 48990334765 and scale 48990334779 passed. SS-027 follow-up: paid mode appears only for an actual currently approved provider route (including a configured key), not flags alone; stale evidence selections and closed cases cannot be submitted, current jobs can be refreshed, and exact selected snapshot contents are visible in version comparison. CI pending.
+
+G5 owner scope: SS-031 WhatsApp deferred, six active tasks. Telegram feedback/revision and authenticated deep links; final exact-package approval in SafeSphere web app only. G4 #69 merged d20e132cb905fcede4ada04c11b45e075ed10646; post-merge CI 48991547446 passed. SS-028 read-only internal tool gateway coded; CI pending, mutations not yet exposed.
