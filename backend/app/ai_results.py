@@ -64,7 +64,7 @@ class StageIdentity:
     content_version: int
     stage: str
 
-def _identity(db,row,input_hash,context_hash):
+def _identity(db,row,input_hash,context_hash,*,completion=False):
     if not HASH.fullmatch(input_hash) or not HASH.fullmatch(context_hash):
         raise ValueError("Exact prepared input and context hashes required")
     config=db.execute(text("""SELECT r.job_id,r.configuration_key,r.profile,r.status,r.budget_approved,
@@ -79,7 +79,7 @@ def _identity(db,row,input_hash,context_hash):
           AND cur.content_version=v.version AND cur.owner_batch_id=b.id
         WHERE b.id=:batch_id AND r.workspace_id=:workspace_id AND r.connection_id=:connection_id
           AND r.post_id=:post_id AND c.source_status='available' AND NOT c.is_demo
-          AND r.profile='real' AND r.status='active' AND r.budget_approved AND g.enabled"""),row).mappings().one_or_none()
+          AND r.profile='real' AND ((r.status='active' AND r.budget_approved) OR (:completion AND r.status IN ('active','paused'))) AND g.enabled"""),{**row,"completion":completion}).mappings().one_or_none()
     if config is None:
         return None
     key=digest([str(row[k]) for k in ("workspace_id","connection_id","post_id","comment_id","content_version","pool")]
@@ -103,19 +103,20 @@ def _existing(db,params):
         AND connection_id=:connection_id AND post_id=:post_id AND comment_id=:comment_id
         AND content_version=:content_version AND stage=:pool AND reuse_key=:key AND outcome='succeeded'"""),params).mappings().one_or_none()
 
-def _link(db,row,result_id,reused,outcome):
+def _link(db,row,result_id,reused,outcome,cost_event_id=None):
     db.execute(text("""INSERT INTO ai_stage_result_links(task_id,batch_id,workspace_id,connection_id,post_id,comment_id,
-        content_version,stage,result_id,reused) VALUES(:id,:batch_id,:workspace_id,:connection_id,:post_id,:comment_id,
-        :content_version,:pool,:result,:reused)"""),{**row,"result":result_id,"reused":reused})
+        content_version,stage,result_id,reused,cost_event_id) VALUES(:id,:batch_id,:workspace_id,:connection_id,:post_id,:comment_id,
+        :content_version,:pool,:result,:reused,:cost)"""),{**row,"result":result_id,"reused":reused,"cost":cost_event_id})
     db.execute(text("""UPDATE analysis_batch_stages SET status=:outcome WHERE batch_id=:batch_id
         AND comment_id=:comment_id AND content_version=:content_version AND stage=:pool"""),
         {**row,"outcome":"reused" if reused and outcome=="succeeded" else outcome})
 
-def commit_result(engine,identity,owner,output):
+def commit_result(engine,identity,owner,output,*,cost_event_id):
     """Validate and atomically bind a trusted adapter's result to its stage.
 
     A lost lease, superseded version, changed config or revoked scope fails
-    closed. SS-013 must persist usage for paid attempts before integration.
+    closed. The matching settled usage receipt is required; already incurred cost may
+    remain recorded even when the result itself is stale.
     """
     payload=StageOutput.model_validate(output).model_dump(mode="json")
     if (UUID(payload["comment_id"]),payload["content_version"],payload["stage"])!=(identity.comment_id,identity.content_version,identity.stage):
@@ -124,8 +125,16 @@ def commit_result(engine,identity,owner,output):
     written=False
     def writer(db,row):
         nonlocal written
-        if _identity(db,row,identity.input_hash,identity.context_hash)!=identity:
+        if _identity(db,row,identity.input_hash,identity.context_hash,completion=True)!=identity:
             raise ValueError("Stage identity changed")
+        if not db.execute(text("""SELECT EXISTS(SELECT 1 FROM ai_cost_events e
+            JOIN ai_cost_reservations r ON r.id=e.reservation_id
+            JOIN ai_price_catalog p ON p.id=r.price_id
+            WHERE e.id=:cost AND r.task_id=:id AND r.task_attempt=:attempts
+              AND r.lease_owner=:lease_owner AND r.status='settled'
+              AND r.stage_reuse_key=:key AND p.model_revision_id=:model)"""),
+            {**row,"cost":cost_event_id,"key":identity.reuse_key,"model":identity.model_revision_id}).scalar_one():
+            raise ValueError("Matching actual usage receipt required")
         params=_params(row,identity)
         existing=_existing(db,params)
         if existing:
@@ -138,7 +147,7 @@ def commit_result(engine,identity,owner,output):
                 VALUES(:workspace_id,:connection_id,:post_id,:comment_id,:content_version,:pool,:model,:config,
                     :input,:context,:key,:outcome,CAST(:payload AS jsonb)) RETURNING id"""),
                 {**params,"outcome":outcome,"payload":json.dumps(payload,ensure_ascii=False,allow_nan=False)}).scalar_one()
-        _link(db,row,result_id,False,outcome)
+        _link(db,row,result_id,False,outcome,cost_event_id)
         written=True
     settled=settle_task(engine,identity.task_id,owner,success=True,writer=writer)
     return bool(settled and written)
