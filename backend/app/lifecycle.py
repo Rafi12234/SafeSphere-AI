@@ -6,7 +6,7 @@ or arbitrary retention policy is activated by a migration.
 from datetime import datetime, timezone
 from typing import Annotated
 from uuid import UUID
-from fastapi import APIRouter, Depends, HTTPException, Request
+from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from pydantic import BaseModel, Field
 from sqlalchemy import select, text
 from sqlalchemy.orm import Session
@@ -15,6 +15,7 @@ from .db import get_db
 from .facebook import cancel_connection_jobs, _audit
 from .models import SocialConnection, Workspace
 from .security import verify_password
+from .media_retention import review_assets
 
 router = APIRouter(prefix="/lifecycle", tags=["data-lifecycle"])
 SessionDep = Annotated[Session, Depends(get_db)]
@@ -157,3 +158,9 @@ def complete_local_deletion(connection_id: UUID, request_id: UUID, payload: Purg
     db.commit()
     return {"status": "completed", "local_data_deleted": True, "comments_deleted": deleted,
             "backup_erasure_verified": False, "provider_data_deleted": False}
+
+@router.get("/connections/{connection_id}/media-retention")
+def media_retention_status(connection_id: UUID,request: Request,db: SessionDep,
+                           after_id: UUID|None=Query(default=None),limit: int=Query(default=25,ge=1,le=100)):
+    _,workspace,conn=owner_connection(request,db,connection_id)
+    return review_assets(db,workspace,conn.id,conn.retention_days,after=after_id,limit=limit)
