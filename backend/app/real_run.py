@@ -134,6 +134,57 @@ def start_run(engine,settings,workspace,post,actor,*,models,cap_usd,monitor=Fals
         db.commit()
         return ident
 
+def control_real_run(engine,settings,workspace,job_id,actor,action):
+    """Owner-only durable control. In-flight usage remains reconcilable."""
+    if action not in ("pause","resume","stop"):
+        raise ValueError("Unknown control")
+    now=datetime.now(timezone.utc)
+    with Session(engine) as db:
+        hint=db.execute(text("SELECT workspace_id FROM analysis_runs WHERE job_id=:j AND profile='real'"),{"j":job_id}).scalar_one_or_none()
+        if hint!=workspace:
+            raise ValueError("Run unavailable")
+        job,run=lock_run(db,job_id)
+        if job is None or not run or not _owner(db,workspace,actor):
+            raise ValueError("Owner or run unavailable")
+        if action=="stop" and run["status"]=="stopped":
+            return "stopped"
+        if run["status"] not in ("active","paused"):
+            raise ValueError("Run is no longer active")
+        if action=="resume":
+            if not configured(settings) or not run["budget_approved"]:
+                raise ValueError("Approved configuration and budget required")
+            for row in db.execute(text("""SELECT stage,model_revision_id FROM analysis_run_models
+                WHERE job_id=:j AND stage IN ('text','image','gif','video')"""),{"j":job_id}).mappings():
+                _model_config(db,workspace,job.connection_id,row["stage"],row["model_revision_id"])
+            status="active"
+        elif action=="pause":
+            status="paused"
+        else:
+            status="stopped"
+            params={"j":job_id,"w":workspace,"p":job.post_id,"c":job.connection_id,"now":now}
+            if run["monitor_enabled"]:
+                db.execute(text("""UPDATE post_webhook_subscriptions SET enabled=false,updated_at=:now
+                    WHERE workspace_id=:w AND post_id=:p AND connection_id=:c"""),params)
+                db.execute(text("""UPDATE webhook_events SET status='cancelled',lease_owner=NULL,lease_until=NULL,finished_at=:now
+                    WHERE workspace_id=:w AND post_id=:p AND connection_id=:c AND status IN ('pending','retry','running')"""),params)
+            db.execute(text("""UPDATE processing_tasks SET status='cancelled',lease_owner=NULL,lease_until=NULL,finished_at=:now,
+                last_error='Run stopped' WHERE batch_id IN (SELECT id FROM analysis_batches WHERE job_id=:j)
+                AND status IN ('pending','retry','running')"""),params)
+            db.execute(text("UPDATE analysis_batches SET status='cancelled',closed_at=:now WHERE job_id=:j AND status='open'"),params)
+            if job.status in ACTIVE_JOB_STATUSES:
+                job.status="cancelled";job.lease_owner=job.lease_until=None
+                job.next_cursor=None;job.coverage="incomplete";job.last_error="Run stopped"
+                job.finished_at=job.updated_at=now
+                sync_state(db,job,now)
+        db.execute(text("""UPDATE analysis_runs SET status=:status,updated_at=:now,
+            monitor_enabled=CASE WHEN :status='stopped' THEN false ELSE monitor_enabled END,
+            budget_approved=CASE WHEN :status='stopped' THEN false ELSE budget_approved END WHERE job_id=:j"""),
+            {"j":job_id,"status":status,"now":now})
+        db.add(AuditLog(workspace_id=workspace,actor_user_id=actor,event_type="analysis.run_"+action,
+            object_type="social_post",object_id=job.post_id,metadata_json={"job_id":str(job_id)}))
+        db.commit()
+        return status
+
 def _run_ready(db,settings,workspace,job_id):
     job,run=lock_run(db,job_id)
     if job is None or job.workspace_id!=workspace or not run or run["profile"]!="real" or run["status"]!="active" or not run["budget_approved"]:
@@ -174,8 +225,11 @@ def process_one(engine,settings,workspace,job_id,pool,*,client_factory=None):
     if pool=="fresh":
         if not monitor:
             return "disabled"
+        from .webhook_worker import process_one_event
+        hydrated=process_one_event(engine,settings,allow_analysis=True,
+            scope=(workspace,run["connection_id"],run["post_id"]))
         dispatch_outbox(engine,limit=100,workspace_id=workspace)
-        return "routed" if route_fresh_batch(engine,job_id) else "idle"
+        return "routed" if route_fresh_batch(engine,job_id) else "hydrated" if hydrated else "idle"
     if pool=="text":
         from .a1_worker import process_one_text
         return process_one_text(engine,settings,workspace,job_id,client_factory=client_factory)

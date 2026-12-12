@@ -80,8 +80,25 @@ def test_approved_run_history_and_fresh_lanes(monkeypatch):
             start(cap_usd="11")
         with pytest.raises(ValueError,match="disabled"):
             real_run.start_run(engine,settings.model_copy(update={"ai_openai_api_key":""}),w,p,owner,models=models,cap_usd="5")
-        j=start()
+        from app import analysis_api
+        from test_ingestion_integration import ORIGIN
+        settings=settings.model_copy(update={"ai_public_launch_enabled":True,"ai_real_scheduler_enabled":True,
+            **{"ai_default_"+stage+"_model_revision":str(model) for stage,model in models.items()}})
+        monkeypatch.setattr(analysis_api,"get_settings",lambda:settings)
+        assert client.get(f"/analysis/posts/{p}/readiness").json()["ready"]
+        assert outsider.get(f"/analysis/posts/{p}/readiness").status_code==404
+        response_start=client.post(f"/analysis/posts/{p}/start",json={"cap_usd":"5","monitor":True},headers={"Origin":ORIGIN})
+        assert response_start.status_code==202,response_start.text
+        from uuid import UUID
+        j=UUID(response_start.json()["job_id"])
         assert start()==j
+        assert outsider.get(f"/analysis/runs/{j}").status_code==404
+        assert client.get(f"/analysis/runs/{j}").json()["budget"]["cap_usd"]=="5"
+        paused=client.post(f"/analysis/runs/{j}/control",json={"action":"pause"},headers={"Origin":ORIGIN})
+        assert paused.status_code==200 and paused.json()["status"]=="paused"
+        assert real_run.process_one(engine,settings,w,j,"history")=="blocked"
+        resumed=client.post(f"/analysis/runs/{j}/control",json={"action":"resume"},headers={"Origin":ORIGIN})
+        assert resumed.status_code==200 and resumed.json()["status"]=="active"
         with pytest.raises(ValueError,match="incompatible"):
             start(cap_usd="4")
         calls=[]
@@ -133,5 +150,15 @@ def test_approved_run_history_and_fresh_lanes(monkeypatch):
             db.execute(text("UPDATE ai_text_transfer_approvals SET revoked_at=now() WHERE workspace_id=:w"),{"w":w})
             db.commit()
         assert real_run.process_one(engine,settings,w,j,"fresh")=="blocked"
+        with Session(engine) as db:
+            ident=db.execute(text("SELECT comment_id FROM analysis_run_current WHERE job_id=:j LIMIT 1"),{"j":j}).scalar_one()
+        assert client.get(f"/analysis/runs/{j}/comments/{ident}").json()["results"]
+        assert outsider.get(f"/analysis/runs/{j}/comments/{ident}").status_code==404
+        stopped=client.post(f"/analysis/runs/{j}/control",json={"action":"stop"},headers={"Origin":ORIGIN})
+        assert stopped.status_code==200 and stopped.json()["status"]=="stopped"
+        assert real_run.process_one(engine,settings,w,j,"history")=="blocked"
+        from app.real_scheduler import run_page,process_round
+        assert all(run!=j for _,run in run_page(engine))
+        assert process_round(engine,settings.model_copy(update={"ai_real_scheduler_enabled":False}),"text")== (None,{"disabled":1})
     finally:
         client.close();outsider.close()
