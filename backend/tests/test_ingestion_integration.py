@@ -561,6 +561,7 @@ def test_ss042_signed_inbox_and_hydration(monkeypatch):
         conn.granted_scopes=[*conn.granted_scopes,"pages_manage_metadata"]
         db.commit()
     url=f"/webhooks/posts/{post_id}/subscription"
+    assert client.put(url,json={"enabled":True},headers={"Origin":"https://invalid.example"}).status_code==403
     assert client.put(url,json={"enabled":True},headers={"Origin":ORIGIN}).status_code==200
     outsider,_=account()
     assert outsider.put(url,json={"enabled":True},headers={"Origin":ORIGIN}).status_code==404
@@ -594,6 +595,30 @@ def test_ss042_signed_inbox_and_hydration(monkeypatch):
         assert row.comment_text=="hydrated edit" and row.current_version==2 and row.source_status=="available"
         assert db.execute(text("SELECT status FROM webhook_events WHERE post_id=:p AND verb='remove'"),{"p":post_id}).scalar_one()=="review"
         assert len(db.scalars(select(OutboxEvent).where(OutboxEvent.post_id==post_id)).all())==2
+    # Owner diagnostics contain only bounded status metadata; signed events
+    # cannot be copied, re-created, or replayed across tenants.
+    events_url=f"/webhooks/posts/{post_id}/events"
+    events=client.get(events_url).json()["events"]
+    assert len(events)==3
+    assert all("provider_comment_id" not in item and "event_key" not in item for item in events)
+    assert client.get(events_url+"?limit=1").json()["events"]==events[:1]
+    assert outsider.get(events_url).status_code==404
+    removed=next(item for item in events if item["verb"]=="remove")
+    completed=next(item for item in events if item["status"]=="completed")
+    replay=f"{events_url}/{removed['id']}/replay"
+    assert outsider.post(replay,headers={"Origin":ORIGIN}).status_code==404
+    assert client.post(replay,headers={"Origin":"https://invalid.example"}).status_code==403
+    assert client.post(f"{events_url}/{completed['id']}/replay",headers={"Origin":ORIGIN}).status_code==409
+    assert client.post(replay,headers={"Origin":ORIGIN}).status_code==202
+    assert client.post(replay,headers={"Origin":ORIGIN}).status_code==409
+    # A late/old notification must hydrate current content, not resurrect the old message.
+    monkeypatch.setattr(webhook_worker,"graph_get",lambda *a,**k:{"id":"123456_1","message":"hydrated edit"})
+    assert webhook_worker.process_one_event(engine,settings)
+    with Session(engine) as db:
+        row=db.scalar(select(SocialComment).where(SocialComment.post_id==post_id))
+        assert row.current_version==2 and row.source_status=="available"
+        assert len(db.scalars(select(OutboxEvent).where(OutboxEvent.post_id==post_id)).all())==2
+        assert db.execute(text("SELECT status FROM webhook_events WHERE id=:id"),{"id":UUID(removed["id"])}).scalar_one()=="completed"
     assert send(event("edit",1797000003)).status_code==200
     assert client.delete("/facebook/connection",params={"connection_id":str(conn_id)},headers={"Origin":ORIGIN}).status_code==200
     with Session(engine) as db:
