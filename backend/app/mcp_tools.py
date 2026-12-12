@@ -176,7 +176,7 @@ def invoke(db,ctx,server,name,arguments):
     if not _authorized(_selected_connection(db,ctx.workspace),ctx.workspace) or _selected_connection(db,ctx.workspace).id!=ctx.connection:
         raise HTTPException(404,"Scoped Page unavailable")
     if not db.execute(text("""SELECT EXISTS(SELECT 1 FROM workspace_memberships m JOIN workspaces w ON w.id=m.workspace_id
-        WHERE m.workspace_id=:w AND m.user_id=:a AND m.status='active' AND w.status='active')"""),params(ctx,a=ctx.actor)).scalar_one():
+        WHERE m.workspace_id=:w AND m.user_id=:a AND m.status='active' AND w.status='active' AND EXISTS(SELECT 1 FROM users u WHERE u.id=m.user_id AND u.is_active))"""),params(ctx,a=ctx.actor)).scalar_one():
         raise HTTPException(403,"Active membership required")
     try:arg=entry[0].model_validate(arguments)
     except ValidationError:raise HTTPException(422,"Invalid tool arguments") from None

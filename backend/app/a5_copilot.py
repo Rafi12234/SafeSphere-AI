@@ -19,7 +19,7 @@ def scope(db,row):
     c=_selected_connection(db,row["workspace_id"])
     return bool(_authorized(c,row["workspace_id"]) and c.id==row["connection_id"] and c.retention_days and
         db.execute(text("""SELECT EXISTS(SELECT 1 FROM workspace_memberships m JOIN workspaces w ON w.id=m.workspace_id
-            WHERE m.workspace_id=:w AND m.user_id=:a AND m.status='active' AND w.status='active')"""),
+            WHERE m.workspace_id=:w AND m.user_id=:a AND m.status='active' AND w.status='active' AND EXISTS(SELECT 1 FROM users u WHERE u.id=m.user_id AND u.is_active))"""),
             {"w":row["workspace_id"],"a":row["actor_user_id"]}).scalar_one())
 def lock(db,w):
     db.execute(text("SELECT id FROM workspaces WHERE id=:w FOR UPDATE"),{"w":w})
