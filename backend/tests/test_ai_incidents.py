@@ -143,6 +143,7 @@ def exercise_cases_and_reports(monkeypatch,tmp_path,real_storage=False):
             "as_of":now.date().isoformat(),"language":"bn","review_note":"বাংলা পরীক্ষা <script>not markup</script>",
             "requested_action":"Human review only","mode":"local"}
         path="/evidence-cases/"+case+"/reports"
+        assert client.get(path).json()["a4_available"] is False
         queued=client.post(path,json=report_request,headers={"Origin":ORIGIN})
         assert queued.status_code==200,queued.text
         jid=UUID(queued.json()["job_id"])
@@ -184,6 +185,7 @@ def exercise_cases_and_reports(monkeypatch,tmp_path,real_storage=False):
                 VALUES(:w,:c,:u,:key,now(),now()+interval '1 day')"""),{"w":w,"c":c,"u":owner,"key":a4_provider.PROMPT_KEY})
             db.commit()
         settings=settings.model_copy(update={"ai_a4_model_revision":str(model)})
+        assert client.get(path).json()["a4_available"] is True
         calls=[]
         def handler(req):
             data=json.loads(json.loads(req.content)["input"][1]["content"]);calls.append(data)

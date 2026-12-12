@@ -55,6 +55,7 @@ function ReportView({caseId,reportId,revision,manage,latest}:{caseId:string;repo
    <details open className="text-sm"><summary>Report content</summary>
      <p className="whitespace-pre-wrap break-words">Reviewer note: {m.review_note}</p><p>Requested action: {m.requested_action}</p>
      <p>Review focus: {m.focus.join(", ")}</p>
+     <details><summary>Exact selected evidence in this version</summary>{m.evidence.map(i=><div className="border-t py-2" key={i.id}><p className="text-xs">Captured version {i.manifest?.content_version} · snapshot SHA-256 <span className="break-all">{i.sha256}</span></p><p className="whitespace-pre-wrap break-words">{i.manifest?.text||"[No text]"}</p></div>)}</details>
      <p>Legal source status: {m.policy_status.replaceAll("_"," ")}</p>
      {m.citations.map((c,i)=><div key={i} className="border-l pl-2 my-2"><p className="font-medium">{c.source.title} · {c.source.section_label}</p><p className="whitespace-pre-wrap break-words">{c.quote}</p><p className="text-xs break-all">{c.source.canonical_url}</p></div>)}
      {!m.citations.length&&<p>No verified applicable passage; abstain from legal claims.</p>}
@@ -80,8 +81,9 @@ function CaseDetail({id,manage}:{id:string;manage:boolean}){
  const reports=useQuery({queryKey:["evidence-cases","reports",id,before],queryFn:()=>apiClient<{versions:Version[];jobs:Job[];a4_available:boolean;next_before:number|null}>(path+"/reports"+(before?"?before="+before:"")),gcTime:0,retry:false,
    refetchInterval:q=>q.state.data?.jobs.some(j=>["pending","submitted","rendering"].includes(j.status))?3000:false});
  const c=q.data?.case;
+ const eligible=(q.data?.items??[]).filter(i=>i.status==="available"&&selected.includes(i.id)).map(i=>i.id);
  const create=useMutation({mutationFn:()=>{
-   const data={expected_revision:c?.revision,evidence_ids:selected,as_of:asOf,language,query,review_note:note,requested_action:action,mode,max_charge_usd:mode==="ai"?cap:"0"};
+   const data={expected_revision:c?.revision,evidence_ids:eligible,as_of:asOf,language,query,review_note:note,requested_action:action,mode,max_charge_usd:mode==="ai"?cap:"0"};
    const key=JSON.stringify(data);if(request.current?.key!==key)request.current={key,id:crypto.randomUUID()};
    return apiClient<{job_id:string}>(path+"/reports",{method:"POST",body:JSON.stringify({...data,request_id:request.current.id})});
  },onSuccess:()=>{request.current=null;setBefore(null);setHistory([]);void qc.invalidateQueries({queryKey:["evidence-cases","reports",id]});}});
@@ -89,6 +91,7 @@ function CaseDetail({id,manage}:{id:string;manage:boolean}){
  if(q.error)return <p role="alert" className="text-sm text-destructive">{q.error.message}</p>;
  if(!c)return null;
  const busy=reports.data?.jobs.some(j=>active(j.status));
+ const canPrepare=c.status!=="closed"&&!busy&&!create.isPending&&eligible.length>0&&eligible.length<=10&&!!asOf&&!!note.trim()&&!!action.trim()&&(mode==="local"||(reports.data?.a4_available&&/^\d+(\.\d{1,12})?$/.test(cap)&&Number(cap)>0));
  return <section className="space-y-3 border rounded-lg p-3">
    <h3 className="font-semibold">{c.title}</h3>
    <p className="text-xs text-muted-foreground">Immutable selected evidence; hashes do not establish guilt or authenticity.</p>
@@ -98,8 +101,8 @@ function CaseDetail({id,manage}:{id:string;manage:boolean}){
      }}/> Include in report</label>}
      <Preview item={i} caseId={id}/>
    </div>)}
-   {manage&&reports.data&&<form className="space-y-2" onSubmit={e=>{e.preventDefault();create.mutate();}}>
-     <h4 className="font-medium">Prepare report ({selected.length}/10 evidence items)</h4>
+   {manage&&reports.data&&<form className="space-y-2" onSubmit={e=>{e.preventDefault();if(canPrepare)create.mutate();}}>
+     <h4 className="font-medium">Prepare report ({eligible.length}/10 evidence items)</h4>
      <label className="block text-sm">Incident applicability date <input type="date" required value={asOf} onChange={e=>setAsOf(e.target.value)} className="border rounded bg-background p-1"/></label>
      <label className="block text-sm">Legal source language <select value={language} onChange={e=>setLanguage(e.target.value as "bn"|"en")} className="border rounded bg-background"><option value="bn">বাংলা</option><option value="en">English</option></select></label>
      <input value={query} onChange={e=>setQuery(e.target.value)} maxLength={300} placeholder="Public legal search terms (optional; no personal data)" aria-label="Legal search terms" className="w-full border rounded bg-background p-2 text-sm"/>
@@ -107,11 +110,12 @@ function CaseDetail({id,manage}:{id:string;manage:boolean}){
      <textarea value={action} onChange={e=>setAction(e.target.value)} required maxLength={1000} aria-label="Requested action" className="w-full border rounded bg-background p-2 text-sm"/>
      <label className="block text-sm">Preparation <select value={mode} onChange={e=>setMode(e.target.value as "local"|"ai")} className="border rounded bg-background"><option value="local">Local evidence report (no model call)</option>{reports.data.a4_available&&<option value="ai">A4 model-assisted report</option>}</select></label>
      {mode==="ai"&&<label className="block text-sm">Maximum report charge (USD) <input value={cap} onChange={e=>setCap(e.target.value)} inputMode="decimal" required className="border rounded bg-background p-1"/></label>}
-     <Button size="sm" disabled={!selected.length||!asOf||!note.trim()||!action.trim()||!!busy||create.isPending||(mode==="ai"&&!(Number(cap)>0))}>Prepare draft report</Button>
+     <Button size="sm" disabled={!canPrepare}>Prepare draft report</Button>
      {busy&&<p className="text-xs">A report job is active or requires operator reconciliation.</p>}
+     {create.isSuccess&&<p role="status" className="text-xs">Report queued. An enabled report worker must process it.</p>}
      {create.error&&<p role="alert" className="text-sm text-destructive">{create.error.message}</p>}
    </form>}
-   <h4 className="font-medium">Report versions</h4>
+   <div className="flex justify-between items-center gap-2"><h4 className="font-medium">Report versions</h4><Button size="sm" variant="outline" disabled={reports.isFetching} onClick={()=>void reports.refetch()}>Refresh</Button></div>
    {reports.error&&<p role="alert" className="text-sm text-muted-foreground">{reports.error.message}</p>}
    {reports.data?.jobs.map(j=><p key={j.id} className="text-xs">{j.mode} · {j.status}{j.error_code?" · "+j.error_code.replaceAll("_"," "):""}</p>)}
    <div className="space-y-2">{reports.data?.versions.map(v=><div key={v.id} className="border rounded p-2 flex items-center justify-between gap-2 flex-wrap">
