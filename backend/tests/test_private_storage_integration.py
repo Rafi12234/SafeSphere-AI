@@ -391,3 +391,180 @@ def test_retirement_erases_only_verified_generation_on_real_s3(monkeypatch):
         assert fresh!=old["storage_key"] and store._head(fresh) is not None
     finally:
         client.close()
+
+
+def test_ss049_integrated_mixed_ai_two_page_benchmark(monkeypatch):
+    """Actual persisted worker and S3/decoder path; only synthetic HTTP usage."""
+    from concurrent.futures import ThreadPoolExecutor
+    from datetime import datetime,timezone,timedelta
+    from decimal import Decimal
+    from types import SimpleNamespace
+    from uuid import uuid4
+    import json
+    from app import real_run,a1_provider,a2_provider
+    from app.ai_results import digest
+    from app.ai_costs import calculate
+    from app.comment_versions import persist_page
+    from app.models import CommentIngestionJob
+    from benchmarks.ai_throughput import p95
+    from benchmarks.a2_live_eval import generated
+    from test_a1_provider import response
+    url=urlsplit(os.environ["DATABASE_URL"])
+    assert (url.hostname,url.username,url.path)==("localhost","safesphere_media_ci","/safesphere_media_ci")
+    settings=get_settings().model_copy(update={"ai_real_runs_enabled":True,"comment_ingestion_enabled":True,
+        "meta_gateway_enabled":True,"outbox_dispatch_enabled":True,"meta_webhook_enabled":True,
+        "ai_a1_enabled":True,"ai_a1_data_transfer_approved":True,"ai_a2_enabled":True,
+        "ai_a2_data_transfer_approved":True,"ai_a2_decoder_isolation_approved":True,
+        "ai_openai_api_key":"synthetic-benchmark-key","media_storage_enabled":True,
+        "media_s3_endpoint":"http://127.0.0.1:9000","media_s3_allow_local_http":True,
+        "media_s3_bucket":"safesphere-benchmark-ci","media_s3_access_key":"media-ci-access",
+        "media_s3_secret_key":"media-ci-secret-only","facebook_token_encryption_key":Fernet.generate_key().decode()})
+    engine=get_engine()
+    store=PrivateStorage(settings);store.client.create_bucket(Bucket=store.bucket)
+    client,w=account();c,p=fixture_page(w,settings)
+    try:
+        with Session(engine) as db:
+            owner=db.execute(text("SELECT user_id FROM workspace_memberships WHERE workspace_id=:w AND role='owner'"),{"w":w}).scalar_one()
+            db.get(SocialConnection,c).retention_days=7
+            db.execute(text("INSERT INTO ai_workspace_budgets(workspace_id,cap_usd,approved_at) VALUES(:w,100,now())"),{"w":w})
+            models={};names={}
+            for stage in real_run.STAGES:
+                adapter=a1_provider if stage=="text" else a2_provider
+                names[stage]="fixture-"+stage+"-"+uuid4().hex
+                m=db.execute(text("""INSERT INTO model_registry(provider,model_id,revision,stage,capability_key,
+                    verification_source,verified_at,enabled) VALUES('openai',:name,'fixture',:stage,:key,'CI fixture only',now(),true)
+                    RETURNING id"""),{"name":names[stage],"stage":stage,"key":digest("fixture-"+stage)}).scalar_one()
+                models[stage]=m
+                price=db.execute(text("""INSERT INTO ai_price_catalog(model_revision_id,mode,currency,rates,markup_eligible,
+                    source,effective_at,verified_at) VALUES(:m,'online','USD',
+                    '{"input_tokens":"0.00001","cached_input_tokens":"0.000001","output_tokens":"0.00002"}',true,
+                    'CI fixture only',now(),now()) RETURNING id"""),{"m":m}).scalar_one()
+                values={"m":m,"price":price,"prompt":adapter.PROMPT_KEY,"policy":adapter.POLICY_KEY,
+                    "extractor":adapter.EXTRACTOR_KEY,"artifact":digest("fixture")}
+                if stage=="text":
+                    db.execute(text("""INSERT INTO ai_a1_model_approvals(model_revision_id,price_id,prompt_key,policy_key,extractor_key,
+                        evaluation_artifact_hash,max_input_tokens,max_output_tokens,approved_at,expires_at)
+                        VALUES(:m,:price,:prompt,:policy,:extractor,:artifact,32768,1024,now(),now()+interval '1 hour')"""),values)
+                else:
+                    db.execute(text("""INSERT INTO ai_a2_model_approvals(model_revision_id,price_id,prompt_key,policy_key,extractor_key,
+                        evaluation_artifact_hash,max_input_tokens,max_output_tokens,max_image_tokens_per_frame,approved_at,expires_at)
+                        VALUES(:m,:price,:prompt,:policy,:extractor,:artifact,65536,1024,2048,now(),now()+interval '1 hour')"""),values)
+            db.commit()
+        with Session(engine) as db:
+            params={"w":w,"c":c,"p":p,"owner":owner,"policy":a1_provider.POLICY_KEY}
+            db.execute(text("""INSERT INTO ai_text_transfer_approvals(workspace_id,connection_id,provider,policy_key,
+                approved_by,approved_at,expires_at) VALUES(:w,:c,'openai',:policy,:owner,now(),now()+interval '1 hour')"""),params)
+            db.execute(text("""INSERT INTO ai_media_transfer_approvals(workspace_id,connection_id,provider,policy_key,
+                approved_by,approved_at,expires_at) VALUES(:w,:c,'openai',:policy,:owner,now(),now()+interval '1 hour')"""),
+                {**params,"policy":a2_provider.POLICY_KEY})
+            db.execute(text("""INSERT INTO post_webhook_subscriptions(post_id,workspace_id,connection_id,enabled)
+                VALUES(:p,:w,:c,true)"""),params)
+            db.commit()
+
+        j=real_run.start_run(engine,settings,w,p,owner,models=models,cap_usd="50",monitor=True)
+        payloads={kind:generated(kind,"Synthetic benchmark") for kind in ("image","gif","video")}
+        @contextmanager
+        def download(source,kind):
+            data,mime=payloads[kind]
+            with BytesIO(data) as stream:
+                yield stream,hashlib.sha256(data).hexdigest(),len(data),mime
+        records=[]
+        for page in range(2):
+            batch=[]
+            for i in range(100):
+                record={"id":f"bench-{page}-{i}","message":"Synthetic test comment"}
+                if i>=88:
+                    kind="image" if i<96 else "gif" if i<99 else "video"
+                    record["attachment"]={"media_type":kind,"source_url":f"https://scontent.fbcdn.net/bench-{page}-{i}"}
+                batch.append(record)
+            records.append(batch)
+        fetched=[]
+        def fetch(*args,**kwargs):
+            cursor=args[4];fetched.append(cursor)
+            index=0 if cursor is None else 1
+            assert cursor in (None,"next")
+            return {"comments":records[index],"next_cursor":"next" if index==0 else None}
+        monkeypatch.setattr(ingestion_worker,"fetch_comment_batch",fetch)
+        calls=[];lock=threading.Lock()
+        def handler(request):
+            assert str(request.url)==a1_provider.ENDPOINT
+            body=json.loads(request.content)
+            stage=next(s for s,n in names.items() if n==body["model"])
+            content=body["input"][1]["content"]
+            data=json.loads(content if stage=="text" else content[0]["text"])
+            time.sleep(0.005)
+            with lock: calls.append(stage)
+            ident=SimpleNamespace(comment_id=data["comment_id"],content_version=data["content_version"])
+            if stage=="text":
+                return httpx.Response(200,json=response(ident,names[stage]))
+            partial=data["partial_input"]
+            out={"comment_id":data["comment_id"],"content_version":data["content_version"],"stage":stage,"language":"unknown",
+                "primary_label":"uncertain" if partial else "safe","labels":["uncertain" if partial else "safe"],
+                "severity":"low" if partial else "none","explanation":"Synthetic benchmark only",
+                "coverage":"partial" if partial else "complete","requires_review":partial,"uncertainty":"high" if partial else "low",
+                "observations":[{"frame_index":data["manifest"]["frames"][0]["index"],"observation":"Generated frame","visible_text":""}]}
+            return httpx.Response(200,json={"id":"resp_"+uuid4().hex,"model":names[stage],"service_tier":"default",
+                "status":"completed","usage":{"input_tokens":100,"input_tokens_details":{"cached_tokens":20},
+                "output_tokens":40,"output_tokens_details":{"reasoning_tokens":0},"total_tokens":140},
+                "output":[{"type":"message","role":"assistant","status":"completed","content":[{"type":"output_text","text":json.dumps(out)}]}]})
+        factory=lambda:httpx.Client(transport=httpx.MockTransport(handler))
+        reports=[]
+        for page in range(2):
+            began=time.perf_counter()
+            assert real_run.process_one(engine,settings,w,j,"history")=="fetched"
+            assert len(fetched)==page+1
+            assert real_run.process_one(engine,settings,w,j,"history")=="idle"
+            for _ in range(12):
+                assert process_one_media(engine,settings,downloader=download)
+            if page==0:
+                with Session(engine) as db:
+                    persist_page(db,SimpleNamespace(workspace_id=w,connection_id=c,post_id=p),
+                        [{"id":"bench-fresh","message":"Fresh synthetic comment"}],datetime.now(timezone.utc))
+                    db.commit()
+                # A full historical page can fill the 100-event dispatcher limit.
+                # The following bounded scheduler round must route the fresh item.
+                outcomes=[real_run.process_one(engine,settings,w,j,"fresh") for _ in range(2)]
+                assert outcomes.count("routed")==1 and set(outcomes)<={"idle","routed"}
+                assert real_run.process_one(engine,settings,w,j,"history")=="idle"
+            def pool(stage,count):
+                started=time.perf_counter();times=[]
+                for _ in range(count):
+                    start=time.perf_counter()
+                    outcome=real_run.process_one(engine,settings,w,j,stage,client_factory=factory)
+                    assert outcome=="completed",(stage,outcome)
+                    times.append((time.perf_counter()-start)*1000)
+                return stage,{"count":count,"wall_ms":round((time.perf_counter()-started)*1000,3),"p95_ms":p95(times)}
+            # Independent modality pools with actual DB locks and provider adapters.
+            with ThreadPoolExecutor(max_workers=4) as threads:
+                tasks=[threads.submit(pool,s,n) for s,n in (("text",101 if page==0 else 100),("image",8),("gif",3),("video",1))]
+                stats=dict(t.result(timeout=180) for t in tasks)
+            # Mixed members cannot release the next fetch without fusion.
+            assert real_run.process_one(engine,settings,w,j,"history")=="idle"
+            name,stat=pool("fusion",12);stats[name]=stat
+            elapsed=(time.perf_counter()-began)*1000
+            with Session(engine) as db:
+                job=db.get(CommentIngestionJob,j)
+                assert job.pages_fetched==page+1
+                assert job.status==("pending" if page==0 else "failed") # sampled video is explicitly partial
+                assert db.execute(text("SELECT count(*) FROM analysis_batches WHERE job_id=:j AND lane='history' AND status='closed'"),{"j":j}).scalar_one()==page+1
+                assert db.execute(text("SELECT count(*) FROM analysis_run_current WHERE job_id=:j AND outcome='partial'"),{"j":j}).scalar_one()==page+1
+                if page==0:
+                    job.available_at=datetime.now(timezone.utc)-timedelta(seconds=1);db.commit()
+            reports.append({"page":page+1,"wall_ms":round(elapsed,3),"pools":stats})
+        with Session(engine) as db:
+            assert db.execute(text("SELECT count(*) FROM analysis_run_current WHERE job_id=:j"),{"j":j}).scalar_one()==201
+            assert db.execute(text("SELECT count(*) FROM analysis_run_current WHERE job_id=:j AND outcome='analyzed'"),{"j":j}).scalar_one()==199
+            actual=db.execute(text("""SELECT count(*),sum(e.total_usd) FROM ai_cost_events e
+                JOIN ai_cost_reservations r ON r.id=e.reservation_id WHERE r.job_id=:j"""),{"j":j}).one()
+            assert actual[0]==225==len(calls)
+            rates={"input_tokens":"0.00001","cached_input_tokens":"0.000001","output_tokens":"0.00002"}
+            _,_,expected=calculate(rates,{"input_tokens":80,"cached_input_tokens":20,"output_tokens":40},True)
+            assert actual[1]==expected*225
+        wall=sum(x["wall_ms"] for x in reports)
+        print("SS049_INTEGRATED "+json.dumps({"kind":"disposable_db_s3_mock_provider","pages":reports,
+            "historical_members":200,"fresh_members":1,"provider_requests":225,"fusion_results":24,
+            "synthetic_billed_usd":str(actual[1]),"historical_members_per_second":round(200000/wall,3),
+            "million_projection_hours_at_fixture_mean":round(wall/2*10000/3600000,4),
+            "limitations":"Mock provider usage/latency; not real price, accuracy or production SLA."},allow_nan=False))
+    finally:
+        client.close()
