@@ -1,0 +1,180 @@
+"""SS-012 trusted stage result persistence, exact-version reuse and projection.
+
+No inference, provider SDK, pricing, public launch or fake analysis. The caller
+must supply the exact prepared input/context fingerprints. SS-013 attaches
+actual call metering before provider adapters are allowed to invoke this writer.
+"""
+from dataclasses import dataclass
+from hashlib import sha256
+import json
+import re
+from typing import Literal
+from uuid import UUID
+from pydantic import BaseModel, ConfigDict, Field, model_validator
+from sqlalchemy import text
+from sqlalchemy.orm import Session
+from .processing_queue import _lock_task, settle_task, _authorized
+from .models import SocialConnection, Workspace
+
+HASH = re.compile(r"^[0-9a-f]{64}$")
+Label = Literal["safe","uncertain","bullying","harassment","sexual_harassment","threat",
+                "hate","body_shaming","intimidation","privacy_exposure","spam_scam","other"]
+
+class StageOutput(BaseModel):
+    model_config = ConfigDict(extra="forbid", strict=True)
+    comment_id: str
+    content_version: int = Field(gt=0)
+    stage: Literal["text","image","gif","video","fusion"]
+    language: Literal["bn","en","banglish","mixed","unknown"]
+    primary_label: Label
+    labels: list[Label] = Field(max_length=12)
+    severity: Literal["none","low","medium","high","critical"]
+    explanation: str = Field(min_length=1,max_length=2000)
+    coverage: Literal["complete","partial"]
+    requires_review: bool
+
+    @model_validator(mode="after")
+    def consistency(self):
+        UUID(self.comment_id)
+        if len(set(self.labels))!=len(self.labels) or self.primary_label not in self.labels:
+            raise ValueError("Invalid labels")
+        if self.primary_label=="safe" and (self.labels!=["safe"] or self.severity!="none"):
+            raise ValueError("Contradictory safe result")
+        if self.primary_label!="safe" and "safe" in self.labels:
+            raise ValueError("Contradictory labels")
+        if (self.coverage=="partial" or self.primary_label=="uncertain" or self.severity in ("high","critical")) and not self.requires_review:
+            raise ValueError("Review required for incomplete or serious result")
+        if self.coverage=="partial" and self.primary_label=="safe":
+            raise ValueError("Incomplete assessment cannot be safe")
+        return self
+
+def digest(value):
+    return sha256(json.dumps(value,sort_keys=True,separators=(",",":"),ensure_ascii=False,allow_nan=False).encode()).hexdigest()
+
+@dataclass(frozen=True)
+class StageIdentity:
+    task_id: UUID
+    job_id: UUID
+    model_revision_id: UUID
+    configuration_key: str
+    input_hash: str
+    context_hash: str
+    reuse_key: str
+    comment_id: UUID
+    content_version: int
+    stage: str
+
+def _identity(db,row,input_hash,context_hash):
+    if not HASH.fullmatch(input_hash) or not HASH.fullmatch(context_hash):
+        raise ValueError("Exact prepared input and context hashes required")
+    config=db.execute(text("""SELECT r.job_id,r.configuration_key,r.profile,r.status,r.budget_approved,
+          m.model_revision_id,m.prompt_key,m.policy_key,m.extractor_key,g.enabled,v.content_hash
+        FROM analysis_batches b JOIN analysis_runs r ON r.job_id=b.job_id
+        JOIN analysis_run_models m ON m.job_id=r.job_id AND m.stage=:pool
+        JOIN model_registry g ON g.id=m.model_revision_id AND g.stage=m.stage
+        JOIN comment_versions v ON v.comment_id=:comment_id AND v.version=:content_version
+          AND v.workspace_id=:workspace_id AND v.connection_id=:connection_id AND v.post_id=:post_id
+        JOIN social_comments c ON c.id=v.comment_id AND c.current_version=v.version
+        JOIN analysis_run_current cur ON cur.job_id=r.job_id AND cur.comment_id=v.comment_id
+          AND cur.content_version=v.version AND cur.owner_batch_id=b.id
+        WHERE b.id=:batch_id AND r.workspace_id=:workspace_id AND r.connection_id=:connection_id
+          AND r.post_id=:post_id AND c.source_status='available' AND NOT c.is_demo
+          AND r.profile='real' AND r.status='active' AND r.budget_approved AND g.enabled"""),row).mappings().one_or_none()
+    if config is None:
+        return None
+    key=digest([str(row[k]) for k in ("workspace_id","connection_id","post_id","comment_id","content_version","pool")]
+        +[str(config[k]) for k in ("model_revision_id","configuration_key","prompt_key","policy_key","extractor_key","content_hash")]
+        +[input_hash,context_hash])
+    return StageIdentity(row["id"],config["job_id"],config["model_revision_id"],config["configuration_key"],
+                         input_hash,context_hash,key,row["comment_id"],row["content_version"],row["pool"])
+
+def prepare_stage(engine,task_id,owner,*,input_hash,context_hash):
+    """Fenced read-only identity; it is not permission to spend money."""
+    with Session(engine) as db:
+        row=_lock_task(db,task_id,owner)
+        return _identity(db,row,input_hash,context_hash) if row and row["batch_id"] else None
+
+def _params(row,ident):
+    return {**row,"model":ident.model_revision_id,"config":ident.configuration_key,
+            "input":ident.input_hash,"context":ident.context_hash,"key":ident.reuse_key}
+
+def _existing(db,params):
+    return db.execute(text("""SELECT id,outcome,payload FROM ai_stage_results WHERE workspace_id=:workspace_id
+        AND connection_id=:connection_id AND post_id=:post_id AND comment_id=:comment_id
+        AND content_version=:content_version AND stage=:pool AND reuse_key=:key AND outcome='succeeded'"""),params).mappings().one_or_none()
+
+def _link(db,row,result_id,reused,outcome):
+    db.execute(text("""INSERT INTO ai_stage_result_links(task_id,batch_id,workspace_id,connection_id,post_id,comment_id,
+        content_version,stage,result_id,reused) VALUES(:id,:batch_id,:workspace_id,:connection_id,:post_id,:comment_id,
+        :content_version,:pool,:result,:reused)"""),{**row,"result":result_id,"reused":reused})
+    db.execute(text("""UPDATE analysis_batch_stages SET status=:outcome WHERE batch_id=:batch_id
+        AND comment_id=:comment_id AND content_version=:content_version AND stage=:pool"""),
+        {**row,"outcome":"reused" if reused and outcome=="succeeded" else outcome})
+
+def commit_result(engine,identity,owner,output):
+    """Validate and atomically bind a trusted adapter's result to its stage.
+
+    A lost lease, superseded version, changed config or revoked scope fails
+    closed. SS-013 must persist usage for paid attempts before integration.
+    """
+    payload=StageOutput.model_validate(output).model_dump(mode="json")
+    if (UUID(payload["comment_id"]),payload["content_version"],payload["stage"])!=(identity.comment_id,identity.content_version,identity.stage):
+        raise ValueError("Mismatched result identity")
+    outcome="succeeded" if payload["coverage"]=="complete" else "partial"
+    written=False
+    def writer(db,row):
+        nonlocal written
+        if _identity(db,row,identity.input_hash,identity.context_hash)!=identity:
+            raise ValueError("Stage identity changed")
+        params=_params(row,identity)
+        existing=_existing(db,params)
+        if existing:
+            if existing["payload"]!=payload or existing["outcome"]!=outcome:
+                raise ValueError("Conflicting immutable result")
+            result_id=existing["id"]
+        else:
+            result_id=db.execute(text("""INSERT INTO ai_stage_results(workspace_id,connection_id,post_id,comment_id,
+                content_version,stage,model_revision_id,configuration_key,input_hash,context_hash,reuse_key,outcome,payload)
+                VALUES(:workspace_id,:connection_id,:post_id,:comment_id,:content_version,:pool,:model,:config,
+                    :input,:context,:key,:outcome,CAST(:payload AS jsonb)) RETURNING id"""),
+                {**params,"outcome":outcome,"payload":json.dumps(payload,ensure_ascii=False,allow_nan=False)}).scalar_one()
+        _link(db,row,result_id,False,outcome)
+        written=True
+    settled=settle_task(engine,identity.task_id,owner,success=True,writer=writer)
+    return bool(settled and written)
+
+def reuse_result(engine,identity,owner):
+    """Only complete, identical contextual results are reusable."""
+    class CacheMiss(Exception):
+        pass
+    written=False
+    def writer(db,row):
+        nonlocal written
+        if _identity(db,row,identity.input_hash,identity.context_hash)!=identity:
+            raise CacheMiss()
+        existing=_existing(db,_params(row,identity))
+        if existing is None or existing["outcome"]!="succeeded":
+            raise CacheMiss()
+        _link(db,row,existing["id"],True,existing["outcome"])
+        written=True
+    try:
+        settled=settle_task(engine,identity.task_id,owner,success=True,writer=writer)
+        return bool(settled and written)
+    except CacheMiss:
+        return False
+
+def current_results(db,workspace,connection,post,job,comment):
+    """Scoped current-version read; no synthetic receipts or stale projections."""
+    ws=db.get(Workspace,workspace)
+    if ws is None or ws.status!="active" or not _authorized(db.get(SocialConnection,connection),workspace):
+        return []
+    rows=db.execute(text("""SELECT a.stage,a.payload,a.outcome,l.reused,a.model_revision_id,a.created_at
+        FROM analysis_run_current cur JOIN analysis_runs r ON r.job_id=cur.job_id
+        JOIN social_comments c ON c.id=cur.comment_id AND c.current_version=cur.content_version
+        JOIN ai_stage_result_links l ON l.batch_id=cur.owner_batch_id AND l.comment_id=cur.comment_id
+          AND l.content_version=cur.content_version
+        JOIN ai_stage_results a ON a.id=l.result_id
+        WHERE cur.job_id=:j AND cur.workspace_id=:w AND cur.connection_id=:c AND cur.post_id=:p
+          AND cur.comment_id=:id AND r.profile='real' AND c.source_status='available' AND NOT c.is_demo
+        ORDER BY a.stage"""),{"j":job,"w":workspace,"c":connection,"p":post,"id":comment}).mappings().all()
+    return [dict(row) for row in rows]
