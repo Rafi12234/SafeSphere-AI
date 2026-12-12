@@ -246,7 +246,9 @@ def execute_claimed_text(engine,settings,task_id,owner,*,client_factory=None):
         return "ambiguous"
     try:
         output=decode_output(response,identity,prepared)
-        if commit_result(engine,identity,owner,output,cost_event_id=event):
+        from .a1_escalation import maybe_escalate
+        output,escalation=maybe_escalate(engine,settings,identity,prepared,owner,output,client_factory=client_factory)
+        if commit_result(engine,identity,owner,output,cost_event_id=event,escalation=escalation):
             return "completed"
         return "stale"
     except (ValueError,TypeError,KeyError,AttributeError):

@@ -71,20 +71,24 @@ def _change_counters(db,workspace,job,reserved_delta,spent_delta):
     for table,scope in (("ai_workspace_budgets","workspace_id=:w"),("ai_run_budgets","job_id=:j AND workspace_id=:w")):
         db.execute(text(f"UPDATE {table} SET reserved_usd=reserved_usd+:reserve,spent_usd=spent_usd+:spent WHERE {scope}"),p)
 
-def reserve_call(engine,identity,owner,*,price_id,max_units,call_key="primary"):
+def reserve_call(engine,identity,owner,*,price_id,max_units,call_key="primary",alternate_model_id=None,approval_guard=None):
     """Reserve maximum marked-up charge before an individual call."""
     if not isinstance(call_key,str) or not 1<=len(call_key)<=128:
         raise ValueError("Invalid call key")
+    if alternate_model_id is not None and (call_key!="escalation" or approval_guard is None):
+        raise ValueError("Alternate model requires an independently approved escalation")
     units=canonical(quantities(max_units))
     with Session(engine) as db:
         task=_lock_task(db,identity.task_id,owner)
         if not task or _identity(db,task,identity.input_hash,identity.context_hash)!=identity or not _current_input(db,task,identity):
             return None
+        if approval_guard is not None and not approval_guard(db,task):
+            return None
         price=db.execute(text("""SELECT * FROM ai_price_catalog p WHERE p.id=:id AND p.model_revision_id=:m
             AND p.effective_at<=now() AND p.verified_at<=now()
             AND NOT EXISTS(SELECT 1 FROM ai_price_catalog n WHERE n.model_revision_id=p.model_revision_id
                 AND n.mode=p.mode AND n.effective_at<=now() AND n.verified_at<=now() AND n.effective_at>p.effective_at)"""),
-            {"id":price_id,"m":identity.model_revision_id}).mappings().one_or_none()
+            {"id":price_id,"m":alternate_model_id or identity.model_revision_id}).mappings().one_or_none()
         if price is None:
             raise ValueError("Current verified price snapshot required")
         direct,_,total=calculate(price["rates"],units,price["markup_eligible"])

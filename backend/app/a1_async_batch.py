@@ -158,7 +158,7 @@ def try_submit(engine,settings,first,*,client_factory=None):
             AND pool='text' AND status IN ('pending','retry') AND available_at<=now()
             AND NOT EXISTS(SELECT 1 FROM ai_cost_reservations r WHERE r.task_id=t.id AND r.status IN ('reserved','submitted','ambiguous','settled'))
             ORDER BY available_at,id LIMIT :limit"""),{"b":task["batch_id"],"id":task["id"],
-            "limit":min(approval.max_items,settings.ai_a1_async_batch_size)-1}).scalars().all()
+            "limit":min(approval.max_items,settings.ai_a1_async_batch_size,8 if settings.ai_a1_escalation_enabled else 100)-1}).scalars().all()
     from .a1_worker import _defer_unspent
     items=[(ident,prepared,first)]
     for candidate in candidates:
@@ -309,7 +309,7 @@ def _release_expired(engine,g,row):
         db.commit()
         return True
 
-def _complete_item(engine,g,row,record,provider_status):
+def _complete_item(engine,settings,g,row,record,provider_status,*,client_factory=None):
     if record is None:
         mark_ambiguous(engine,g["workspace_id"],row["reservation_id"])
         return "ambiguous"
@@ -341,7 +341,9 @@ def _complete_item(engine,g,row,record,provider_status):
     try:
         if envelope.get("status_code")==200:
             output=a1.decode_output(raw,ident,prepared)
-            if commit_result(engine,ident,row["lease_owner"],output,cost_event_id=event):
+            from .a1_escalation import maybe_escalate
+            output,meta=maybe_escalate(engine,settings,ident,prepared,row["lease_owner"],output,client_factory=client_factory)
+            if commit_result(engine,ident,row["lease_owner"],output,cost_event_id=event,escalation=meta):
                 return "completed"
     except (ValueError,TypeError,KeyError,AttributeError):
         pass
@@ -401,7 +403,7 @@ def poll_one(engine,settings,workspace=None,job=None,*,client_factory=None):
             {str(r["reservation_id"]) for r in rows})
         needs_review=False
         for row in rows:
-            status=row["status"] if row["status"] not in ("pending","ambiguous") else _complete_item(engine,g,row,records.get(str(row["reservation_id"])),raw["status"])
+            status=row["status"] if row["status"] not in ("pending","ambiguous") else _complete_item(engine,settings,g,row,records.get(str(row["reservation_id"])),raw["status"],client_factory=client_factory)
             _item(engine,g,row,status)
             needs_review=needs_review or status=="ambiguous"
         _finish_poll(engine,g,"review" if needs_review else "cleanup",0,provider_status=g["provider_status"],

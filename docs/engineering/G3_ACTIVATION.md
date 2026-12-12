@@ -69,3 +69,6 @@ SS-016 online microbatch: separately evaluated/approved same-history-context sho
 
 
 SS-016 asynchronous historical Batch API: separately approved scoped transfer including provider file retention, current batch-mode price, bounded JSONL with per-reservation custom IDs, durable upload/create latches and exact remote identity, poll/restart and stopped-run reconciliation, actual per-item usage, expired non-executed item retry, ambiguous holds and explicit adopt of lost create receipt, short file expiry plus verified deletion. Optional disabled route; online fresh work remains independent. Official provider Batch/Files reference verified 2026-12-12. Missing/uncertain provider receipts are not silently resent. Offline tests; live provider smoke pending. CI pending.
+
+
+SS-016 stronger-model escalation: separately reviewed primary/stronger route pinned in the real run configuration, one additional individually reserved and metered request for uncertain/serious/context-heavy results, both validated assessments and actual usage links persisted, conservative disagreement handling and explicit partial review if blocked/ambiguous. Default disabled; no guessed stronger model. Applied to individual, microbatch and asynchronous terminal results; bounded groups when escalation enabled. CI pending; actual model evaluation and approval remain external.

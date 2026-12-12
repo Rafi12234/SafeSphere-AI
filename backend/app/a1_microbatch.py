@@ -183,6 +183,12 @@ def settle_shared(engine,workspace,group,provider_id,actual):
 def execute_group(engine,settings,items,approval,batch,body,*,client_factory=None):
     """Returns aggregate outcome. Once latched, no automatic paid retry."""
     from .a1_worker import _defer_unspent
+    from .processing_queue import renew_task
+    for _,_,task in items:
+        if not renew_task(engine,task["id"],task["lease_owner"],seconds=600):
+            for _,_,claimed in items:
+                _defer_unspent(engine,claimed)
+            return "blocked"
     reservations=[];group=None
     count=len(items);workspace=items[0][2]["workspace_id"]
     try:
@@ -215,11 +221,14 @@ def execute_group(engine,settings,items,approval,batch,body,*,client_factory=Non
         outputs=outputs_for(raw,[(i,p) for i,p,t in items])
     except (ValueError,TypeError,KeyError,AttributeError):
         outputs={}
-    for (ident,_,task),event in zip(items,events):
+    for (ident,prepared,task),event in zip(items,events):
         value=outputs.get(str(ident.comment_id))
         try:
-            if value is not None and commit_result(engine,ident,task["lease_owner"],value,cost_event_id=event):
-                continue
+            if value is not None:
+                from .a1_escalation import maybe_escalate
+                value,meta=maybe_escalate(engine,settings,ident,prepared,task["lease_owner"],value,client_factory=client_factory)
+                if commit_result(engine,ident,task["lease_owner"],value,cost_event_id=event,escalation=meta):
+                    continue
         except (ValueError,TypeError,KeyError,AttributeError):
             pass
         settle_task(engine,ident.task_id,task["lease_owner"],success=False,retryable=False)
@@ -247,7 +256,7 @@ def try_group(engine,settings,first,*,client_factory=None):
             AND t.id<>:id AND t.status IN ('pending','retry') AND t.available_at<=now()
             AND NOT EXISTS(SELECT 1 FROM ai_cost_reservations r WHERE r.task_id=t.id AND r.status IN ('reserved','submitted','ambiguous','settled'))
             ORDER BY t.available_at,t.id LIMIT :limit"""),
-            {"b":row["batch_id"],"id":row["id"],"limit":min(settings.ai_a1_microbatch_size,batch.max_items)-1}).scalars().all()
+            {"b":row["batch_id"],"id":row["id"],"limit":min(settings.ai_a1_microbatch_size,batch.max_items,8 if settings.ai_a1_escalation_enabled else 25)-1}).scalars().all()
     from .a1_worker import _defer_unspent
     items=[(ident,prepared,first)]
     for candidate in candidates:

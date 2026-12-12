@@ -122,7 +122,7 @@ def _link(db,row,result_id,reused,outcome,cost_event_id=None):
         AND comment_id=:comment_id AND content_version=:content_version AND stage=:pool"""),
         {**row,"outcome":"reused" if reused and outcome=="succeeded" else outcome})
 
-def commit_result(engine,identity,owner,output,*,cost_event_id,media_prepared=None):
+def commit_result(engine,identity,owner,output,*,cost_event_id,media_prepared=None,escalation=None):
     """Validate and atomically bind a trusted adapter's result to its stage.
 
     A lost lease, superseded version, changed config or revoked scope fails
@@ -143,6 +143,10 @@ def commit_result(engine,identity,owner,output,*,cost_event_id,media_prepared=No
     else:
         validated=StageOutput.model_validate(output)
     payload=validated.model_dump(mode="json")
+    if escalation is not None:
+        if identity.stage!="text":
+            raise ValueError("Text escalation only")
+        payload["escalation"]=escalation
     if media_prepared is not None:
         if identity.stage not in ("image","gif","video"):
             raise ValueError("Unexpected media manifest")
@@ -155,12 +159,16 @@ def commit_result(engine,identity,owner,output,*,cost_event_id,media_prepared=No
         nonlocal written
         if _identity(db,row,identity.input_hash,identity.context_hash,completion=True)!=identity:
             raise ValueError("Stage identity changed")
+        escalation_receipt=None
         if row["pool"]=="text":
             from .ai_text import load_text_input,validate_against_input
             prepared=load_text_input(db,row,lock=True)
             if prepared is None or (prepared.input_hash,prepared.context_hash)!=(identity.input_hash,identity.context_hash):
                 raise ValueError("Text context changed; result cannot become current")
             validate_against_input(validated,prepared)
+            if escalation is not None:
+                from .a1_escalation import verify
+                escalation_receipt=verify(db,row,identity,prepared,validated.model_dump(mode="json"),escalation)
         if row["pool"] in ("image","gif","video"):
             from .ai_media_contract import current_media_context
             if current_media_context(db,row,lock=True,completion=True)!=identity.context_hash:
@@ -186,6 +194,10 @@ def commit_result(engine,identity,owner,output,*,cost_event_id,media_prepared=No
                     :input,:context,:key,:outcome,CAST(:payload AS jsonb)) RETURNING id"""),
                 {**params,"outcome":outcome,"payload":json.dumps(payload,ensure_ascii=False,allow_nan=False)}).scalar_one()
         _link(db,row,result_id,False,outcome,cost_event_id)
+        if escalation_receipt and escalation_receipt[1]:
+            db.execute(text("""INSERT INTO ai_text_escalation_receipts(result_id,task_id,approval_id,primary_event_id,stronger_event_id)
+                VALUES(:r,:id,:approval,:primary,:stronger)"""),{**row,"r":result_id,"approval":escalation_receipt[0],
+                "primary":cost_event_id,"stronger":escalation_receipt[1]})
         written=True
     settled=settle_task(engine,identity.task_id,owner,success=True,writer=writer)
     return bool(settled and written)
