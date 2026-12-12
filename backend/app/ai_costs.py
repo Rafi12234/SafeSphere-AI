@@ -13,6 +13,13 @@ from sqlalchemy.orm import Session
 from .processing_queue import _lock_task
 from .ai_results import _identity
 
+def _current_input(db,task,identity):
+    if task['pool']!='text':
+        return True
+    from .ai_text import load_text_input
+    prepared=load_text_input(db,task,lock=True)
+    return prepared is not None and (prepared.input_hash,prepared.context_hash)==(identity.input_hash,identity.context_hash)
+
 UNITS = frozenset(("input_tokens","cached_input_tokens","output_tokens","reasoning_tokens",
                    "images","frames","audio_seconds","tool_calls","requests"))
 MARKUP = Decimal("0.30")
@@ -68,7 +75,7 @@ def reserve_call(engine,identity,owner,*,price_id,max_units,call_key="primary"):
     units=canonical(quantities(max_units))
     with Session(engine) as db:
         task=_lock_task(db,identity.task_id,owner)
-        if not task or _identity(db,task,identity.input_hash,identity.context_hash)!=identity:
+        if not task or _identity(db,task,identity.input_hash,identity.context_hash)!=identity or not _current_input(db,task,identity):
             return None
         price=db.execute(text("""SELECT * FROM ai_price_catalog p WHERE p.id=:id AND p.model_revision_id=:m
             AND p.effective_at<=now() AND p.verified_at<=now()
@@ -111,7 +118,7 @@ def mark_submitted(engine,identity,owner,reservation_id):
     """One-way dispatch latch; a second invocation must not resend."""
     with Session(engine) as db:
         task=_lock_task(db,identity.task_id,owner)
-        if not task or _identity(db,task,identity.input_hash,identity.context_hash)!=identity:
+        if not task or _identity(db,task,identity.input_hash,identity.context_hash)!=identity or not _current_input(db,task,identity):
             return False
         w,r=_budget_rows(db,task["workspace_id"],identity.job_id)
         if not w or not r or any(_exceeds(b) for b in (w,r)):
