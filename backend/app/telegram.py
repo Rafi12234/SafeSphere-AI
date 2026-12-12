@@ -34,7 +34,7 @@ def code(s,pair,chat):
     return f"{int.from_bytes(value[:8],'big')%100000000:08d}"
 def active_member(db,w,a):
     return db.execute(text("""SELECT EXISTS(SELECT 1 FROM workspace_memberships m JOIN workspaces w ON w.id=m.workspace_id
-        WHERE m.workspace_id=:w AND m.user_id=:a AND m.status='active' AND w.status='active')"""),{"w":w,"a":a}).scalar_one()
+        WHERE m.workspace_id=:w AND m.user_id=:a AND m.status='active' AND w.status='active' AND EXISTS(SELECT 1 FROM users u WHERE u.id=m.user_id AND u.is_active))"""),{"w":w,"a":a}).scalar_one()
 def lock_workspace(db,w):
     db.execute(text("SELECT id FROM workspaces WHERE id=:w FOR UPDATE"),{"w":w})
 def audit(db,w,a,kind,ident):

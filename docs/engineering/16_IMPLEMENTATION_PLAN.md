@@ -77,8 +77,8 @@
 | Task / DRI | Status | Depends | Deliverable and exit |
 |---|---|---|---|
 | SS-028 M2/M4/M1 | CODED — typed read gateway #70 passed, explicit web draft/run tools added; CI pending | 012,021,025,026 | Three typed logical MCP servers; Social read tools may develop earlier after G1; scoped ACL, audit and injection tests |
-| SS-029 M4/M3 | PARTIAL — local and approved paid reference turns, CI pending; revision proposals follow | 028 | A5 grounded copilot, bounded tools, revision proposals, no send capability |
-| SS-030 M2/M1 | PARTIAL — verified link, inbox/outbox and feedback UI coded; CI pending; revision handoff follows | 029 | Telegram link/verified inbox, notification/feedback, safe deep links |
+| SS-029 M4/M3 | CODED — approved paid/local reference turns #71 tested; routing and revision integration pending CI | 028 | A5 grounded copilot, bounded tools, revision proposals, no send capability |
+| SS-030 M2/M1 | CODED — verified Telegram link/inbox/outbox #72 merged, revision handoff pending CI | 029 | Telegram link/verified inbox, notification/feedback, safe deep links |
 | SS-031 M2/M1 | DEFERRED — owner chose Telegram only | 030 | WhatsApp Business integration subject to provider approval/templates/consent |
 | SS-032 M4/M5 | CODED — scoped multi-turn threads and exact proposal queue; CI pending | 026,029,030 | Multi-turn review and immutable new report versions |
 | SS-033 M1/M4 | CODED — exact manual export package/step-up approval; CI pending | 032 | Step-up exact package approval, audited manual export default, supported delivery only if verified official channel |
@@ -252,3 +252,5 @@ SS-032: exact base report and case revision, bounded web/Telegram/A5 feedback, e
 SS-033: immutable PDF-only manual package, exact report and attachment manifest hashes, intended unverified recipient label, internally reviewed latest report, password step-up with attempt cap, session-bound expiring consent/revocation, verified private bytes and idempotent export receipt, distinct user-reported submission/acknowledgment. No official channel automation; no claims of provider acceptance. CI pending.
 
 SS-034: version-specific exact package UI, fresh password/explicit consent, session-bound approval, hash-checked PDF download, revocation and distinct self-reported submission/acknowledgment. No external automatic delivery. CI pending.
+
+G5 follow-up: conservative Bengali/English read-only routing suggestion, recent scoped turns, deterministic grounded answer. Activation checklist G5_ACTIVATION.md. CI pending; live credentials and external review not performed.
