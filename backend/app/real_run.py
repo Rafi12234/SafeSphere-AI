@@ -121,7 +121,7 @@ def start_run(engine,settings,workspace,post,actor,*,models,cap_usd,monitor=Fals
         db.execute(text("""INSERT INTO analysis_runs(job_id,workspace_id,connection_id,post_id,profile,
             configuration_key,status,monitor_enabled,budget_approved)
             VALUES(:j,:w,:c,:p,'real',:key,'active',:monitor,true)"""),params)
-        db.execute(text("""INSERT INTO analysis_run_budgets(job_id,workspace_id,connection_id,post_id,cap_usd,approved_at)
+        db.execute(text("""INSERT INTO ai_run_budgets(job_id,workspace_id,connection_id,post_id,cap_usd,approved_at)
             VALUES(:j,:w,:c,:p,:cap,now())"""),params)
         for cfg in configs:
             db.execute(text("""INSERT INTO analysis_run_models(job_id,stage,model_revision_id,prompt_key,policy_key,extractor_key)
