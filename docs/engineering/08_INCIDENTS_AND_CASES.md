@@ -18,3 +18,8 @@ Case opening is a reviewer action selecting relevant comments/media/incident. Ev
 Acceptance: same known scoped ID across posts grouped; different IDs same name separate; unknown remains unknown; edits invalidate group; repeated duplicate delivery not duplicate incident; real and demo never mix; review correction persisted; cross-tenant access blocked; high-risk candidate surfaced quickly with evidence and uncertainty.
 
 Unified workflow: A3 consumes committed current-version fused results asynchronously; it is not part of the per-page historical barrier. Edits mark old findings stale and update group projection only from matching current version. A superseded historical result may remain permitted audit evidence but must not inflate current counts. See [batch contract](18_UNIFIED_BATCH_WORKFLOW.md).
+
+
+SS-020 0022: asynchronous real incident projection with scoped stable-provider-author/category/week grouping, unknown/uncertain comments isolated, unique current member per comment and incremental count/version/reopen updates. Exact latest real result/fusion receipt, bounded queue and periodic context/retention recheck, evidence revalidated on read. Owner/admin optimistic review transitions with actor/reason history. No inferred identity or legal verdict; no additional paid contextual A3 model. No production migration or activation. CI pending.
+
+#50 merged eed1cb7f4c96299f1755cf1d8962533a934e8ef7 (CI 48969960669, storage 48969960697); #51 merged 9eb2f72cb011f040eff720c03e499bd700d32da8 (CI 48970122255, storage 48970122211; 160 backend, 10 frontend). No production activation.

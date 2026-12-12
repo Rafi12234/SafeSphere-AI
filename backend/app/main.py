@@ -73,3 +73,6 @@ app.include_router(media_router)
 
 from .analysis_api import router as analysis_router
 app.include_router(analysis_router)
+
+from .incidents_api import router as incidents_router
+app.include_router(incidents_router)
