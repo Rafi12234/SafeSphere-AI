@@ -123,6 +123,11 @@ def test_capture_and_playback_real_s3_protocol(monkeypatch):
             "gif": (base64.b64decode("R0lGODlhAgACAIEAAP8AAAAAAAAAAAAAACH/C05FVFNDQVBFMi4wAwEAAAAh+QQAFAAAACwAAAAAAgACAAAIBgABCAQQEAAh+QQBFAABACwAAAAAAgACAIEAAP8AAAAAAAAAAAAIBgABCAQQEAA7"), "image/gif"),
             "video": (base64.b64decode("GkXfo59ChoEBQveBAULygQRC84EIQoKEd2VibUKHgQJChYECGFOAZwEAAAAAAAJGEU2bdLpNu4tTq4QVSalmU6yBoU27i1OrhBZUrmtTrIHWTbuMU6uEElTDZ1OsggEjTbuMU6uEHFO7a1OsggIw7AEAAAAAAABZAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAVSalmsCrXsYMPQkBNgIxMYXZmNjEuNy4xMDNXQYxMYXZmNjEuNy4xMDNEiYhAj0AAAAAAABZUrmvIrgEAAAAAAAA/14EBc8WIxFiGaCHVZr6cgQAitZyDdW5kiIEAhoVWX1ZQOIOBASPjg4QO5rKA4JCwgRC6gRCagQJVsIRVuYEBElTDZ/tzc59jwIBnyJlFo4dFTkNPREVSRIeMTGF2ZjYxLjcuMTAzc3PWY8CLY8WIxFiGaCHVZr5nyKFFo4dFTkNPREVSRIeUTGF2YzYxLjE5LjEwMSBsaWJ2cHhnyKFFo4hEVVJBVElPTkSHkzAwOjAwOjAxLjAwMDAwMDAwMAAfQ7Z1QIfngQCjvYEAAIDwAgCdASoQABAAAEcIhYWIhYSIAgICdaoD+AP6Ag1NGAD+/W7z/+OZNzDE/45t//FhPA4oyP/xUQCjlYEA+gCxAQABEBAAGAAYWC/0AAgAAKOVgQH0ALEBAAEQEAAYABhYL/QACAAAo5WBAu4AsQEAARAQABgAGFgv9AAIAAAcU7trkbuPs4EAt4r3gQHxggGj8IED"), "video/webm"),
         }
+        # Generate a fully decodable PNG for the model-input fixture.
+        from PIL import Image
+        png=BytesIO()
+        Image.new("RGB",(24,24),"blue").save(png,format="PNG")
+        payloads["image"]=(png.getvalue(),"image/png")
         records = [
             {"id": ident, "attachment": {"media_type": kind,
                 "source_url": "https://scontent.fbcdn.net/" + ident}}
@@ -209,10 +214,80 @@ def test_capture_and_playback_real_s3_protocol(monkeypatch):
             assert current_source(engine,task["id"],"wrong-owner") is None
             with prepare_media_source(engine,settings,task["id"],task["lease_owner"]) as (source,stream):
                 assert source.kind==kind and stream.read()==payloads[kind][0]
+        # Mock Responses inference over the real retained PNG and actual
+        # decoder. No paid request, live model, real approval or user data.
+        import json
+        from uuid import uuid4
+        from decimal import Decimal
+        from app import a2_provider as a2
+        from app.ai_results import current_results
+        image_task=tasks[0]
+        a2settings=settings.model_copy(update={"ai_a2_enabled":True,"ai_a2_data_transfer_approved":True,
+            "ai_a2_decoder_isolation_approved":True,"ai_openai_api_key":"synthetic-media-key"})
+        calls=[]
+        def mock_provider(request):
+            assert str(request.url)=="https://api.openai.com/v1/responses"
+            body=json.loads(request.content)
+            content=body["input"][1]["content"]
+            data=json.loads(content[0]["text"])
+            assert content[-1]["image_url"].startswith("data:image/jpeg;base64,")
+            assert "storage_key" not in str(data) and body["store"] is False
+            calls.append(data)
+            output={"comment_id":data["comment_id"],"content_version":data["content_version"],"stage":"image",
+                "language":"unknown","primary_label":"safe","labels":["safe"],"severity":"none",
+                "explanation":"Mock visual fixture","coverage":"complete","requires_review":False,
+                "uncertainty":"low","observations":[{"frame_index":0,"observation":"Blue square","visible_text":""}]}
+            return httpx.Response(200,json={"id":"resp_"+uuid4().hex,"model":"fixture-visual","service_tier":"default",
+                "status":"completed","usage":{"input_tokens":100,"input_tokens_details":{"cached_tokens":20},
+                "output_tokens":40,"output_tokens_details":{"reasoning_tokens":0},"total_tokens":140},
+                "output":[{"type":"message","role":"assistant","status":"completed",
+                    "content":[{"type":"output_text","text":json.dumps(output)}]}]})
+        factory=lambda:httpx.Client(transport=httpx.MockTransport(mock_provider))
+        assert a2.execute_claimed_media(engine,a2settings,image_task["id"],image_task["lease_owner"],client_factory=factory)=="blocked"
+        assert not calls
+        with Session(engine) as db:
+            j=db.execute(text("SELECT job_id FROM analysis_batches WHERE id=:b"),{"b":image_task["batch_id"]}).scalar_one()
+            model=db.execute(text("""INSERT INTO model_registry(provider,model_id,revision,stage,capability_key,
+                verification_source,verified_at,enabled) VALUES('openai','fixture-visual','fixture','image',:key,
+                'synthetic CI only',now(),true) RETURNING id"""),{"key":digest("vision-fixture")}).scalar_one()
+            price=db.execute(text("""INSERT INTO ai_price_catalog(model_revision_id,mode,currency,rates,markup_eligible,
+                source,effective_at,verified_at) VALUES(:m,'online','USD',
+                '{"input_tokens":"0.00001","cached_input_tokens":"0.000001","output_tokens":"0.00002"}',
+                true,'synthetic fixture only',now(),now()) RETURNING id"""),{"m":model}).scalar_one()
+            keys={"j":j,"w":workspace,"c":connection,"p":post,"m":model,"price":price,
+                "prompt":a2.PROMPT_KEY,"policy":a2.POLICY_KEY,"extractor":a2.EXTRACTOR_KEY}
+            db.execute(text("""INSERT INTO analysis_run_models(job_id,stage,model_revision_id,prompt_key,policy_key,extractor_key)
+                VALUES(:j,'image',:m,:prompt,:policy,:extractor)"""),keys)
+            db.execute(text("INSERT INTO ai_workspace_budgets(workspace_id,cap_usd,approved_at) VALUES(:w,10,now())"),keys)
+            db.execute(text("""INSERT INTO ai_run_budgets(job_id,workspace_id,connection_id,post_id,cap_usd,approved_at)
+                VALUES(:j,:w,:c,:p,10,now())"""),keys)
+            db.execute(text("""INSERT INTO ai_a2_model_approvals(model_revision_id,price_id,prompt_key,policy_key,extractor_key,
+                evaluation_artifact_hash,max_input_tokens,max_output_tokens,max_image_tokens_per_frame,approved_at,expires_at)
+                VALUES(:m,:price,:prompt,:policy,:extractor,:artifact,32768,1024,2048,now(),now()+interval '1 hour')"""),
+                {**keys,"artifact":digest("synthetic evaluation fixture")})
+            db.commit()
+        assert a2.execute_claimed_media(engine,a2settings,image_task["id"],image_task["lease_owner"],client_factory=factory)=="blocked"
+        assert not calls
+        with Session(engine) as db:
+            owner=db.execute(text("SELECT user_id FROM workspace_memberships WHERE workspace_id=:w AND role='owner'"),keys).scalar_one()
+            db.execute(text("""INSERT INTO ai_media_transfer_approvals(workspace_id,connection_id,provider,policy_key,
+                approved_by,approved_at,expires_at) VALUES(:w,:c,'openai',:policy,:owner,now(),now()+interval '1 hour')"""),
+                {**keys,"owner":owner})
+            db.commit()
+        assert a2.execute_claimed_media(engine,a2settings,image_task["id"],image_task["lease_owner"],client_factory=factory)=="completed"
+        assert len(calls)==1
+        with Session(engine) as db:
+            result=current_results(db,workspace,connection,post,j,image_task["comment_id"])[0]
+            assert result["payload"]["media_manifest"]["ocr_method"]=="model_visual_reading_unverified"
+            assert result["payload"]["primary_label"]=="safe"
+            cost=db.execute(text("SELECT total_usd FROM ai_cost_events WHERE task_id=:id"),{"id":image_task["id"]}).scalar_one()
+            assert cost==Decimal("0.002106")
         # A retained object is inaccessible once the DB retention deadline passes.
         with Session(engine) as db:
             db.execute(text("UPDATE comment_media SET retention_until=now()-interval '1 day' WHERE post_id=:p"), {"p": post})
             db.commit()
+        with Session(engine) as db:
+            assert current_results(db,workspace,connection,post,j,image_task["comment_id"])==[]
         for task in tasks:
             with pytest.raises(StorageError):
                 with prepare_media_source(engine,settings,task["id"],task["lease_owner"]):
