@@ -151,7 +151,7 @@ def notice_one(engine,s):
         if active_member(db,w,link["actor_user_id"]) and _authorized(c,w):
             found=db.execute(text("""SELECT EXISTS(SELECT 1 FROM report_versions WHERE workspace_id=:w AND connection_id=:c
                 AND created_at>:after AND retention_until>now() UNION ALL SELECT 1 FROM ai_incident_groups
-                WHERE workspace_id=:w AND connection_id=:c AND created_at>:after AND current_count>0)"""),{"w":w,"c":c.id,"after":link["notice_cursor"]}).scalar_one()
+                WHERE workspace_id=:w AND connection_id=:c AND updated_at>:after AND current_count>0)"""),{"w":w,"c":c.id,"after":link["notice_cursor"]}).scalar_one()
             if found:enqueue(db,link["bot_id"],link["chat_id"],"notice",f"notice:{link['id']}:{link['notice_cursor'].isoformat()}",link=link["id"])
         db.execute(text("UPDATE telegram_links SET notice_cursor=now(),next_notice_at=now()+interval '1 minute' WHERE id=:id"),{"id":link["id"]})
         db.commit();return True
