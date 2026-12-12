@@ -50,3 +50,7 @@ The same OpenAI environment key is used by the A2 visual adapter. Leave `AI_A2_E
 ### Scoped A2 worker
 
 `python -m app.a2_worker --check` checks local configuration only. After reviewed activation and real run setup, separate worker instances can run `python -m app.a2_worker --workspace UUID --job UUID --pool image` (or `gif`, `video`, `fusion`); `--once` claims at most one task. Fusion requires the registered internal versioned rule, uses real component receipts, and costs no additional provider tokens. No worker is enabled by a key alone; automatic run creation/monitoring remains pending.
+
+### Internal approved real-run coordinator
+
+`AI_REAL_RUNS_ENABLED=false` is the default. After all external approvals, current reviewed model revisions for text/image/GIF/video, owner transfer approval and workspace budget, the internal operator may use `python -m app.real_run start --workspace UUID --post UUID --owner UUID --text-model UUID --image-model UUID --gif-model UUID --video-model UUID --cap-usd AMOUNT --confirm 'START APPROVED REAL ANALYSIS'`. `--monitor` additionally requires an already-enabled webhook subscription. This queues one durable run, not a paid request. Run scoped separate consumers with `python -m app.real_run worker --workspace UUID --job UUID --pool history` (or fresh/text/image/gif/video/fusion). `--once` limits a worker to one iteration. This is not public activation, full decoder sandbox deployment or independent live model verification. Do not enable flags before those gates are met.
