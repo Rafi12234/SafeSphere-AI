@@ -3,7 +3,7 @@ from typing import Annotated,Literal
 from uuid import UUID
 from fastapi import APIRouter,Depends,HTTPException,Query,Request
 from pydantic import BaseModel,ConfigDict,Field
-from sqlalchemy import text
+from sqlalchemy import text,select
 from sqlalchemy.orm import Session
 from .config import get_settings
 from .db import get_db
@@ -11,6 +11,10 @@ from .facebook import _workspace_context
 from .posts import _selected_connection
 from .processing_queue import _authorized
 from . import ai_incidents
+from .models import SocialComment
+from .stored_media import page_media
+from .media_storage import storage_configured
+from urllib.parse import urlsplit
 
 router=APIRouter(prefix="/incidents",tags=["real-incidents"])
 SessionDep=Annotated[Session,Depends(get_db)]
@@ -50,6 +54,43 @@ def detail(group_id:UUID,request:Request,db:SessionDep,after:UUID|None=None,limi
         raise HTTPException(503,"Incident review disabled")
     group=check_group(db,w,c,group_id)
     items,cursor=ai_incidents.evidence_page(db,w,c,group_id,after,limit)
+    # Only current exact-version source content; no external CDN URLs.
+    valid=[item for item in items if item["status"]=="current"]
+    ids=[item["comment_id"] for item in valid]
+    sources={s.id:s for s in db.scalars(select(SocialComment).where(
+        SocialComment.id.in_(ids),SocialComment.workspace_id==w,SocialComment.connection_id==c,
+        ~SocialComment.is_demo,SocialComment.source_status=="available")).all()} if ids else {}
+    by_post={}
+    for source in sources.values():
+        by_post.setdefault(source.post_id,[]).append(source)
+    media={}
+    for post,comments in by_post.items():
+        media.update(page_media(db,w,c,post,comments))
+    for item in valid:
+        source=sources.get(item["comment_id"])
+        if source is None or source.current_version!=item["content_version"]:
+            item.clear()
+            item.update({"status":"stale"})
+            continue
+        state=media.get(source.id)
+        attachment=None
+        meta=source.attachment_metadata
+        if isinstance(meta,dict):
+            available=bool(state and state["available"] and storage_configured(get_settings()))
+            url=f"/api/media/{state['id']}/content" if available else None
+            kind=meta.get("media_type","unknown")
+            attachment={"provider_type":kind,"media_type":kind,"source_url":url,
+                "preview_url":url if kind!="video" else None,"playback_url":url if kind=="video" else None,
+                "stored_media":available,"capture_status":"ready" if available else "unavailable",
+                "target_url":None,"target_id":None,"width":None,"height":None}
+        permalink=None
+        try:
+            parsed=urlsplit(source.permalink or "")
+            if parsed.scheme=="https" and parsed.hostname in ("facebook.com","www.facebook.com","m.facebook.com") and not parsed.username and not parsed.password:
+                permalink=source.permalink
+        except ValueError:
+            pass
+        item["source"]={"message":source.comment_text,"attachment":attachment,"permalink":permalink}
     return {"group":dict(group),"evidence":items,"next_after":cursor}
 
 @router.post("/{group_id}/review")
