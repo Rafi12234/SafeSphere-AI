@@ -7,7 +7,7 @@ import json
 from sqlalchemy import text
 from sqlalchemy.orm import Session
 from fastapi import HTTPException
-from . import mcp_tools,a5_provider,a1_provider
+from . import mcp_tools,a5_provider,a1_provider,a5_routing
 from .ai_costs import amount,calculate,canonical,quantities,_exceeds
 from .ai_results import digest
 from .posts import _selected_connection
@@ -183,12 +183,14 @@ def process_one(engine,settings,*,client_factory=None):
         return "ambiguous"
 def result(db,row):
     if row["retention_until"]<=now():raise HTTPException(410,"Turn expired")
+    if not scope(db,row):raise HTTPException(404,"Turn unavailable")
     response={"id":row["id"],"status":row["status"],"mode":row["mode"],"error_code":row["error_code"],"server":row["server"],"tool":row["tool"]}
     if row["status"]!="ready":return response
     data,items=read_context(db,row)
     if digest(data)!=row["context_hash"]:raise HTTPException(409,"Context changed; ask again using current data")
     selection=a5_provider.validate(row["selection"],len(items))
-    return {**response,"focus":selection["focus"],"references":[items[i] for i in selection["indices"]],
+    selected=[items[i] for i in selection["indices"]]
+    return {**response,"focus":selection["focus"],"references":selected,"answer":a5_routing.summary(row["tool"],selected),
         "context_hash":row["context_hash"],"limitation":"Bounded stored references only; no inferred identity, legal conclusion, approval or delivery."}
 def main():
     import argparse,time

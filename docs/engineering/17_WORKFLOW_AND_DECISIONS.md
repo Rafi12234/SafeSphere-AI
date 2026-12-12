@@ -218,3 +218,5 @@ SS-032: bounded report revision threads with immutable base, exact scoped feedba
 SS-033: exact manual PDF package and password step-up, session-bound expiring consent, revocation and append-only export/self-reported receipts. No provider or official delivery integration; manual export remains default. CI pending.
 
 SS-034: web package preview, step-up confirmation, revocation, browser hash verification and export history; self-reported outcomes explicitly distinguished from provider receipt. UI state tests added. CI pending.
+
+G5 integration hardening: bounded natural-language read-only topic suggestion, explicit context confirmation, retained turn history, deterministic answer and typed action UUID parsing. No live activation. CI pending.

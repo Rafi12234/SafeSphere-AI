@@ -12,7 +12,7 @@ from .config import get_settings
 from .models import AuditLog
 router=APIRouter(prefix="/mcp/actions",tags=["mcp-web-actions"])
 class Analysis(analysis_api.StartInput):
-    post_id:UUID
+    post_id:UUID=Field(strict=False)
 class Draft(reports_api.ReportInput):
     case_id:UUID
 class CaseProposal(BaseModel):
