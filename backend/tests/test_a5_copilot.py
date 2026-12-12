@@ -80,6 +80,10 @@ def test_a5_paid_fixture_actual_receipt_and_ambiguity(monkeypatch):
         with Session(engine) as db:
             assert db.execute(text("SELECT total_usd FROM ai_copilot_cost_events WHERE turn_id=:id"),{"id":ident}).scalar_one()==Decimal("0.002106")
             assert db.execute(text("SELECT reserved_usd FROM ai_workspace_budgets WHERE workspace_id=:w"),{"w":w}).scalar_one()==0
+            from app.billing import summary
+            recorded=summary(db,w)
+            assert recorded["reconciled"] and Decimal(recorded["actual_usd"])==Decimal("0.002106")
+            assert Decimal(next(x for x in recorded["agents"] if x["agent"]=="A5")["actual_usd"])==Decimal("0.002106")
         req["request_id"]=str(uuid4())
         queued=client.post("/copilot/turns",json=req,headers={"Origin":ORIGIN});assert queued.status_code==202,queued.text
         def lost(request):raise httpx.ReadTimeout("fixture ambiguity")

@@ -573,3 +573,30 @@ def test_ss049_integrated_mixed_ai_two_page_benchmark(monkeypatch):
 def test_real_private_a4_bengali_report(monkeypatch,tmp_path):
     from test_ai_incidents import exercise_cases_and_reports
     exercise_cases_and_reports(monkeypatch,tmp_path,real_storage=True)
+
+def test_disposable_private_object_restore():
+    from uuid import uuid4
+    from app.media_storage import object_key
+    url=urlsplit(os.environ["DATABASE_URL"])
+    assert (url.hostname,url.username,url.path)==("localhost","safesphere_media_ci","/safesphere_media_ci")
+    settings=get_settings().model_copy(update={"media_storage_enabled":True,"media_s3_endpoint":"http://127.0.0.1:9000",
+        "media_s3_allow_local_http":True,"media_s3_access_key":"media-ci-access","media_s3_secret_key":"media-ci-secret-only"})
+    source=PrivateStorage(settings.model_copy(update={"media_s3_bucket":"safesphere-restore-source-ci"}))
+    target=PrivateStorage(settings.model_copy(update={"media_s3_bucket":"safesphere-restore-target-ci"}))
+    source.client.create_bucket(Bucket=source.bucket);target.client.create_bucket(Bucket=target.bucket)
+    data=base64.b64decode("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jS1cAAAAASUVORK5CYII=")
+    sha=hashlib.sha256(data).hexdigest();key=object_key(uuid4(),uuid4(),sha,uuid4());mime="image/png"
+    try:
+        source.put_verified(key,BytesIO(data),sha,len(data),mime)
+        body=source.open_verified(key,sha,len(data),mime)
+        try:raw=body.read(len(data)+1)
+        finally:body.close()
+        assert hashlib.sha256(raw).hexdigest()==sha
+        target.put_verified(key,BytesIO(raw),sha,len(data),mime)
+        restored=target.open_verified(key,sha,len(data),mime)
+        try:assert restored.read()==data
+        finally:restored.close()
+    finally:
+        for obj in (source,target):
+            obj.client.delete_object(Bucket=obj.bucket,Key=key)
+            obj.client.delete_bucket(Bucket=obj.bucket)
