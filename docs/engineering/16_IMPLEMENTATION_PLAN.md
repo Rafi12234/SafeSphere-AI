@@ -67,10 +67,10 @@
 |---|---|---|---|
 | SS-022 M4/M1 | CODED/TESTED #61 — scoped immutable evidence snapshots | 020,044 | Real cases, selected snapshots, hashes/provenance, custody and retention |
 | SS-023 M4 | CODED/TESTED #62 — official register; domain approval pending | policy research may parallel G1 | Approved Bangladesh official primary source register, effective dates and rights |
-| SS-024 M4/M1 | CODED — exact-span FTS and pgvector retrieval; CI pending | 023 | Parser/chunks/FTS+pgvector, versioned index, hybrid retrieval |
-| SS-025 M4/M3 | CODED — exact citation verification and abstention; CI pending | 024 | Citation verification, freshness and abstention, adversarial eval |
+| SS-024 M4/M1 | CODED/TESTED #63 — exact-span FTS and pgvector retrieval; live corpus pending | 023 | Parser/chunks/FTS+pgvector, versioned index, hybrid retrieval |
+| SS-025 M4/M3 | CODED/TESTED #64 — exact citation verification and abstention; legal quality review pending | 024 | Citation verification, freshness and abstention, adversarial eval |
 | SS-026 M4 | CODED — report jobs, A4 metering and private PDF; CI pending | 022,025 | A4 report writer, versioned Bengali-capable PDF, manifest/hash, source citations |
-| SS-027 M5 | TODO | 022,026 | Cases UI, evidence preview, PDF download, report comparison/review |
+| SS-027 M5 | CODED — case selection, report UI and exact-version review; CI pending | 022,026 | Cases UI, evidence preview, PDF download, report comparison/review |
 
 ## G5 — MCP, A5, notifications and approved delivery
 
@@ -236,3 +236,5 @@ SS-025: exact source/version/chunk/hash/Unicode quote validation on every retrie
 SS-026: durable local and optional actual paid A4 report jobs, exact selected evidence/source citation manifest, scoped approved model+transfer, per-request maximum and shared workspace reserve/actual ledger, ambiguous no-resend, structured bounded reference selection only, escaped Bengali-capable PDF with page numbers and hashes in private object storage, immutable report version and authorized exact download. No external action or legal verdict. CI and storage/PDF tests pending; real model and legal corpus activation pending.
 
 SS-026 tests include actual Bengali PDF font embedding and extraction, immutable bytes and versions, scoped download and anonymous S3 denial, real A4 request adapter with mock HTTP and exact shared workspace charge; no actual paid calls. Expired submission latches become explicit ambiguous holds; active case job unique, no concurrent version race. Policy reduction clamps effective snapshot retention. CI pending.
+
+SS-027: Cases screen selects exact current incident evidence, opens scoped immutable case, previews retained snapshot media through full-hash verified private streaming, prepares local/approved A4 draft with user note/date/public legal terms, job progress, report version preview/comparison/download and exact hash-bound internal review. New version supersedes earlier review; no external delivery. UI permission and selection tests, optimistic review and cross-tenant tests. CI pending.

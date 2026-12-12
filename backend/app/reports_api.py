@@ -46,14 +46,14 @@ def create(case_id:UUID,payload:ReportInput,request:Request,db:SessionDep):
     return {"job_id":ident}
 @router.get("/{case_id}/reports")
 def reports(case_id:UUID,request:Request,db:SessionDep,before:int|None=Query(None,ge=1),limit:int=Query(10,ge=1,le=25)):
-    enabled();_,w,c=case_scope(db,request,case_id)
+    settings=enabled();_,w,c=case_scope(db,request,case_id)
     p={"case":case_id,"w":w,"c":c,"before":before,"limit":limit+1}
     versions=db.execute(text("""SELECT id,version_number,status,document_sha256,manifest_hash,created_at,retention_until
         FROM report_versions WHERE case_id=:case AND workspace_id=:w AND connection_id=:c
         AND (CAST(:before AS integer) IS NULL OR version_number<:before) ORDER BY version_number DESC LIMIT :limit"""),p).mappings().all()
     jobs=db.execute(text("""SELECT id,status,mode,error_code,report_id,created_at FROM a4_report_jobs
         WHERE case_id=:case AND workspace_id=:w AND connection_id=:c ORDER BY created_at DESC,id LIMIT 25"""),p).mappings().all()
-    return {"versions":[dict(r) for r in versions[:limit]],"jobs":[dict(j) for j in jobs],"next_before":versions[limit-1]["version_number"] if len(versions)>limit else None}
+    return {"a4_available":bool(settings.ai_a4_enabled and settings.ai_a4_data_transfer_approved and settings.ai_a4_model_revision),"versions":[dict(r) for r in versions[:limit]],"jobs":[dict(j) for j in jobs],"next_before":versions[limit-1]["version_number"] if len(versions)>limit else None}
 
 def report_record(db,w,c,case,ident):
     row=db.execute(text("""SELECT * FROM report_versions WHERE id=:id AND case_id=:case AND workspace_id=:w AND connection_id=:c"""),
@@ -69,8 +69,11 @@ def report_record(db,w,c,case,ident):
 def detail(case_id:UUID,report_id:UUID,request:Request,db:SessionDep):
     enabled();actor,w,c=case_scope(db,request,case_id)
     row=report_record(db,w,c,case_id,report_id)
+    reviews=db.execute(text("""SELECT metadata,created_at FROM audit_logs WHERE workspace_id=:w AND object_id=:case
+        AND event_type='evidence.report_reviewed' AND metadata->>'report_id'=:id ORDER BY created_at DESC LIMIT 20"""),
+        {"w":w,"case":case_id,"id":str(report_id)}).mappings().all()
     evidence.audit(db,w,actor,"report_read",case_id,report_id=str(report_id));db.commit()
-    return {"id":report_id,"version_number":row["version_number"],"status":row["status"],"sha256":row["document_sha256"],
+    return {"reviews":[dict(r) for r in reviews],"id":report_id,"version_number":row["version_number"],"status":row["status"],"sha256":row["document_sha256"],
         "manifest_hash":row["manifest_hash"],"manifest":row["report_manifest"]}
 
 @router.get("/{case_id}/reports/{report_id}/pdf")
@@ -87,3 +90,34 @@ def pdf(case_id:UUID,report_id:UUID,request:Request,db:SessionDep):
     evidence.audit(db,w,actor,"report_downloaded",case_id,report_id=str(report_id),sha256=hash);db.commit()
     return Response(raw,media_type="application/pdf",headers={"Content-Disposition":f'attachment; filename="safesphere-{report_id}.pdf"',
         "Cache-Control":"private, no-store","X-Content-Type-Options":"nosniff"})
+
+
+class ReportReview(BaseModel):
+    model_config=ConfigDict(extra="forbid")
+    expected_sha256:str=Field(pattern=r"^[0-9a-f]{64}$")
+    expected_manifest_hash:str=Field(pattern=r"^[0-9a-f]{64}$")
+    expected_case_revision:int=Field(gt=0,strict=True)
+    decision:Literal["reviewed","needs_changes"]
+    reason:str=Field(min_length=1,max_length=1000)
+
+@router.post("/{case_id}/reports/{report_id}/review")
+def review(case_id:UUID,report_id:UUID,payload:ReportReview,request:Request,db:SessionDep):
+    enabled();actor,w,c=case_scope(db,request,case_id,True)
+    try:evidence.lock_scope(db,w,c)
+    except ValueError as exc:raise HTTPException(409,str(exc)) from None
+    case=evidence.case_row(db,w,c,case_id)
+    row=report_record(db,w,c,case_id,report_id)
+    latest=db.execute(text("""SELECT id FROM report_versions WHERE case_id=:case AND workspace_id=:w AND connection_id=:c
+        ORDER BY version_number DESC LIMIT 1 FOR UPDATE"""),{"case":case_id,"w":w,"c":c}).scalar_one()
+    if (case["revision"]!=payload.expected_case_revision or case["status"]=="closed" or latest!=report_id
+        or row["status"]!="pending_review" or row["document_sha256"]!=payload.expected_sha256
+        or row["manifest_hash"]!=payload.expected_manifest_hash or not payload.reason.strip()):
+        raise HTTPException(409,"Report or case changed; review the exact latest version")
+    state="approved" if payload.decision=="reviewed" else "draft"
+    db.execute(text("""UPDATE report_versions SET status=:state,approved_by=:actor,approved_at=:stamp
+        WHERE id=:id"""),{"state":state,"actor":actor if state=="approved" else None,
+        "stamp":a4_reports.now() if state=="approved" else None,"id":report_id})
+    evidence.audit(db,w,actor,"report_reviewed",case_id,report_id=str(report_id),decision=payload.decision,
+        reason=payload.reason.strip(),document_sha256=payload.expected_sha256,manifest_hash=payload.expected_manifest_hash)
+    db.commit()
+    return {"status":state,"delivery_authorized":False}

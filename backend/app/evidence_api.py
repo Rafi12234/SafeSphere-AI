@@ -57,3 +57,11 @@ def detail(case_id:UUID,request:Request,db:SessionDep,after:UUID|None=None,limit
     evidence.audit(db,w,actor,"case_read",case_id,count=len(items))
     db.commit()
     return {"case":dict(case),"items":items,"next_after":cursor}
+
+
+@router.get("/{case_id}/items/{item_id}/media")
+def media(case_id:UUID,item_id:UUID,request:Request,db:SessionDep):
+    """Serve exact retained snapshot bytes, not the current or temporary CDN rendition."""
+    from .evidence_media import media_response
+    enabled();actor,w,c=scope(db,request)
+    return media_response(db,get_settings(),actor,w,c,case_id,item_id,request)

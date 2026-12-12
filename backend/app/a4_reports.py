@@ -218,6 +218,10 @@ def render_job(engine,settings,row,*,storage_factory=PrivateStorage):
             db.execute(text("SELECT id FROM evidence_cases WHERE id=:c FOR UPDATE"),{"c":row["case_id"]})
             latest=db.execute(text("SELECT coalesce(max(version_number),0)+1 FROM report_versions WHERE case_id=:c"),{"c":row["case_id"]}).scalar_one()
             if latest!=version:raise ValueError("Concurrent report version changed")
+            # A new immutable version supersedes earlier review decisions.
+            db.execute(text("""UPDATE report_versions SET status='superseded'
+                WHERE case_id=:case AND workspace_id=:w AND connection_id=:c AND status<>'superseded'"""),
+                {"case":row["case_id"],"w":row["workspace_id"],"c":row["connection_id"]})
             db.execute(text("""INSERT INTO report_versions(id,workspace_id,case_id,connection_id,report_job_id,version_number,
                 report_body,document_storage_key,document_sha256,document_size,status,created_by,report_manifest,manifest_hash,retention_until)
                 VALUES(:report,:w,:case,:c,:job,:version,:body,:key,:hash,:size,'pending_review',:actor,CAST(:manifest AS jsonb),:mh,:expiry)"""),
