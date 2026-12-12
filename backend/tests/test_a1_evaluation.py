@@ -1,6 +1,7 @@
 """Evaluation integrity checks using fabricated contract outputs, not model results."""
 import pytest
 from benchmarks.a1_seed_corpus import corpus
+from app.ai_text import normalize
 from benchmarks.a1_evaluation import corpus_hash,validate_corpus,evaluate
 
 def doc(rows,predictions):
@@ -9,7 +10,7 @@ def doc(rows,predictions):
 
 def prediction(row,**changes):
     label=row["expected_label"]
-    message=row["text"]
+    message=normalize(row["text"])
     spans=[] if label in ("safe","uncertain") else [{"start":0,"end":len(message),"quote":message}]
     return {"id":row["id"],"confidence":0.9,"latency_ms":1,"output":{
         "comment_id":row["id"],"content_version":1,"stage":"text","language":row["language"],"primary_label":label,
