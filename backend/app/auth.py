@@ -9,6 +9,7 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from .config import get_settings
+from . import auth_limits
 from .db import get_db
 from .models import AuthSession, User, Workspace, WorkspaceMembership
 from .schemas import LoginInput, MeResponse, RegisterInput
@@ -73,6 +74,7 @@ def current_user_response(db: Session, user: User) -> MeResponse:
 @router.post("/register", response_model=MeResponse, status_code=201)
 def register(payload: RegisterInput, response: Response, db: SessionDep):
     email = payload.email.lower()
+    auth_limits.reserve(db,get_settings(),'register',email)
     if db.scalar(select(User.id).where(func.lower(User.email) == email)):
         raise HTTPException(status_code=409, detail="Email already registered")
     user = User(email=email, password_hash=hash_password(payload.password), display_name=payload.display_name.strip())
@@ -93,8 +95,10 @@ def register(payload: RegisterInput, response: Response, db: SessionDep):
 
 @router.post("/login", response_model=MeResponse)
 def login(payload: LoginInput, response: Response, db: SessionDep):
+    auth_limits.reserve(db,get_settings(),"login",payload.email.lower())
     user = db.scalar(select(User).where(func.lower(User.email) == payload.email.lower()))
-    if user is None or not verify_password(payload.password, user.password_hash) or not user.is_active:
+    valid=auth_limits.check_password(payload.password,user.password_hash if user else None)
+    if user is None or not valid or not user.is_active:
         raise HTTPException(status_code=401, detail="Invalid credentials")
     me = current_user_response(db, user)
     set_cookie(response, user.id, db)

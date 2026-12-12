@@ -11,7 +11,7 @@ class RegisterInput(BaseModel):
 
 class LoginInput(BaseModel):
     email: EmailStr
-    password: str
+    password: str = Field(min_length=1,max_length=256)
 
 
 class MeResponse(BaseModel):

@@ -22,6 +22,10 @@ class Settings(BaseSettings):
     facebook_redirect_uri: str = "http://localhost:3000/api/facebook/callback"
     facebook_graph_version: str = "v27.0"
     facebook_token_encryption_key: str = ""
+    security_hardening_enabled: bool = False
+    auth_account_limit: int = Field(default=10,ge=1,le=100)
+    auth_login_global_limit: int = Field(default=200,ge=1,le=10000)
+    auth_register_global_limit: int = Field(default=30,ge=1,le=1000)
     ops_enabled: bool = False
     ops_metrics_token: str = Field(default="",repr=False,exclude=True)
     ops_queue_alert_seconds: int = Field(default=600,ge=60,le=86400)

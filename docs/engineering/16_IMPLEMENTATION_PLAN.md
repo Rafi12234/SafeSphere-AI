@@ -92,7 +92,7 @@
 | SS-036 M1/M5 | CODED — owner billing UI and exact decimal display; CI pending | 035 | Billing UI per-agent totals, 30% markup, cap/actual vs estimate |
 | SS-037 M1/M2/M3 | PARTIAL — redacted worker and queue health, API latency and disposable database restore drill; CI pending | 011,017 | Observability, alerts, recovery/backup restore, SLO measurements (instrument early) |
 | SS-038 M1/M2/M3/M5 | PARTIAL — aggregate 10M harness and smoke CI; full run and release acceptance pending | 047,049,037 | Full 100K/500K/1M + 10M aggregate synthetic, UI/DB/media/AI pipeline, fault and budget tests |
-| SS-039 M1/M4 | TODO | 033,038 | Security/PII/legal/retention review, deletion, recovery, accessibility, end-to-end acceptance |
+| SS-039 M1/M4 | PARTIAL — auth throttling, privacy dependency inventory and retention review UI; CI pending | 033,038 | Security/PII/legal/retention review, deletion, recovery, accessibility, end-to-end acceptance |
 | SS-040 M1 | EXTERNAL/deferred | 039 + approvals | Public Meta permissions/verification/app review, unrelated authorized Page test; not private prototype blocker |
 | SS-041 all | TODO | private: 039; public: 040 plus commercial/provider gates | Private release signoff then distinct public release signoff; external unavailable transport explicitly labeled |
 
@@ -262,3 +262,5 @@ SS-036: workspace owner billing UI, actual versus held, per-agent direct and mar
 SS-037: opt-in operator sampler, bounded queue probes, redacted API latency window, worker heartbeats and alerts, disposable PostgreSQL backup/restore CI. Actual production SLO, provider alert transport and coordinated object restore remain follow-up gates. CI pending.
 
 SS-038: isolated 10-tenant aggregate harness, smoke 10K, explicit full 10M, real API scope/pagination/counters/enqueue with concurrency ramp 10/50/100, zero duplicate jobs and zero paid calls. Existing SS-047 100K/500K/1M and SS-049 integrated S3/adapter tests remain independent. Enqueue avoids redundant business audit and post-commit ORM reload, no threshold change. Full run, resource sizing and real provider evaluation remain pending.
+
+SS-039: opt-in shared auth rate limit before password work, hashed account keys, bounded input, owner-only modern deletion dependency inventory, guarded local purge, privacy settings and atomic expired revision cleanup. Real provider/backup erasure, legal review, end-to-end accessibility and broader deletion execution remain external/review gates. CI pending.

@@ -83,6 +83,7 @@ def collect(engine,settings):
         db.execute(text("INSERT INTO ops_health_samples(payload) VALUES(CAST(:p AS jsonb))"),{"p":json.dumps(data)})
         db.execute(text("DELETE FROM ops_health_samples WHERE sampled_at<now()-interval '7 days'"))
         db.execute(text("DELETE FROM ops_worker_heartbeats WHERE updated_at<now()-interval '7 days'"))
+        db.execute(text("DELETE FROM auth_attempt_buckets WHERE bucket_start<now()-interval '1 day'"))
         db.commit()
     return data
 def main():

@@ -3,6 +3,7 @@
 import React, { useState } from "react";
 import { useRouter } from "next/navigation";
 import { Building2, Link2, Moon, Sun, LogOut, CheckCircle2 } from "lucide-react";
+import { PrivacySettings } from "@/components/dashboard/PrivacySettings";
 import { TelegramSettings } from "@/components/dashboard/TelegramSettings";
 import { AppShell } from "@/components/dashboard/AppShell";
 import { Button } from "@/components/ui/button";
@@ -154,6 +155,7 @@ export default function SettingsPage() {
         </Card>
 
         <TelegramSettings />
+        {me?.role==="owner"&&<PrivacySettings pages={(connData?.pages??[]).filter(p=>!p.isDemo)}/> }
 
         {/* Theme Preferences */}
         <Card className="border bg-card shadow-xs">
