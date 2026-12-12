@@ -85,6 +85,30 @@ def process_asset(engine,settings,workspace,connection,asset,*,storage_factory=P
     return "retired" if _finish(engine,row,True) else "retry"
 
 
+def process_due_page(engine,settings,workspace,connection,*,after=None,limit=10,storage_factory=PrivateStorage):
+    """One bounded scan of a single approved connection; no implicit scheduler."""
+    if not 1<=limit<=25:
+        raise ValueError("Cleanup page size must be between 1 and 25")
+    if not settings.media_cleanup_enabled or not storage_configured(settings):
+        return {"status":"disabled","counts":{},"next_after_id":None,"has_more":False}
+    with Session(engine) as db:
+        ids=db.execute(text("""SELECT a.id FROM media_assets a
+            JOIN social_connections c ON c.id=a.connection_id AND c.workspace_id=a.workspace_id
+            WHERE a.workspace_id=:w AND a.connection_id=:c AND NOT c.is_demo AND c.retention_days IS NOT NULL
+              AND (CAST(:after AS uuid) IS NULL OR a.id>CAST(:after AS uuid))
+              AND (a.cleanup_due_at IS NULL OR a.cleanup_due_at<=now())
+              AND (a.cleanup_lease_until IS NULL OR a.cleanup_lease_until<=now())
+            ORDER BY a.id LIMIT :limit"""),{"w":workspace,"c":connection,"after":after,"limit":limit+1}).scalars().all()
+    more=len(ids)>limit
+    page=ids[:limit]
+    counts={}
+    for asset in page:
+        outcome=process_asset(engine,settings,workspace,connection,asset,storage_factory=storage_factory)
+        counts[outcome]=counts.get(outcome,0)+1
+    return {"status":"scanned","counts":counts,
+            "next_after_id":str(page[-1]) if more else None,"has_more":more}
+
+
 if __name__=="__main__":
     import argparse
     from .config import get_settings
@@ -92,12 +116,28 @@ if __name__=="__main__":
     parser=argparse.ArgumentParser(description="Review-approved retirement of one private media generation")
     parser.add_argument("--workspace",type=UUID,required=True)
     parser.add_argument("--connection",type=UUID,required=True)
-    parser.add_argument("--asset",type=UUID,required=True)
+    target=parser.add_mutually_exclusive_group(required=True)
+    target.add_argument("--asset",type=UUID)
+    target.add_argument("--scan",action="store_true")
+    parser.add_argument("--after",type=UUID)
+    parser.add_argument("--limit",type=int,default=10,choices=range(1,26))
     parser.add_argument("--confirm",required=True)
     args=parser.parse_args()
     if args.confirm!="DELETE EXPIRED PRIVATE MEDIA":
         raise SystemExit("Exact operator confirmation required")
-    result=process_asset(get_engine(),get_settings(),args.workspace,args.connection,args.asset)
-    print(result)
-    if result!="retired":
-        raise SystemExit(1)
+    if args.after is not None and not args.scan:
+        parser.error("--after requires --scan")
+    try:
+        if args.scan:
+            import json
+            result=process_due_page(get_engine(),get_settings(),args.workspace,args.connection,after=args.after,limit=args.limit)
+            print(json.dumps(result))
+            if result["status"]!="scanned" or result["counts"].get("retry",0):
+                raise SystemExit(1)
+        else:
+            result=process_asset(get_engine(),get_settings(),args.workspace,args.connection,args.asset)
+            print(result)
+            if result!="retired":
+                raise SystemExit(1)
+    except Exception:
+        raise SystemExit("Private media cleanup could not be verified; review the operation") from None
