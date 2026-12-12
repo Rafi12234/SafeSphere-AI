@@ -65,7 +65,7 @@ def _candidate(db,workspace,job):
     if not row:
         return None
     ident=SimpleNamespace(job_id=job,model_revision_id=row["model_revision_id"])
-    return _approved(db,dict(row),ident)
+    return row["id"] if _approved(db,dict(row),ident) is not None else None
 
 def _defer_unspent(engine,task):
     # Configuration/context races aren't provider failures. Only refund the
@@ -87,9 +87,10 @@ def process_one_text(engine,settings,workspace,job,*,client_factory=None):
     if not configured(settings):
         return "disabled"
     with Session(engine) as db:
-        if _candidate(db,workspace,job) is None:
-            return "idle"
-    task=claim_task(engine,"text",workspace_id=workspace,job_id=job,real_only=True,lease_seconds=300)
+        ident=_candidate(db,workspace,job)
+    if ident is None:
+        return "idle"
+    task=claim_task(engine,"text",workspace_id=workspace,job_id=job,task_id=ident,real_only=True,lease_seconds=300)
     if task is None:
         return "idle"
     outcome=execute_claimed_text(engine,settings,task["id"],task["lease_owner"],client_factory=client_factory)

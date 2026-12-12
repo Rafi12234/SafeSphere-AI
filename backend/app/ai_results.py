@@ -213,6 +213,10 @@ def reuse_result(engine,identity,owner):
         existing=_existing(db,_params(row,identity))
         if existing is None or existing["outcome"]!="succeeded":
             raise CacheMiss()
+        if not db.execute(text("""SELECT EXISTS(SELECT 1 FROM ai_stage_result_links l
+            JOIN ai_cost_events e ON e.id=l.cost_event_id AND e.task_id=l.task_id
+            WHERE l.result_id=:r AND NOT l.reused)"""),{"r":existing["id"]}).scalar_one():
+            raise CacheMiss()
         _link(db,row,existing["id"],True,existing["outcome"])
         written=True
     try:
