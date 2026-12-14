@@ -69,6 +69,15 @@ class Settings(BaseSettings):
     ai_a1_microbatch_size: int = Field(default=1,ge=1,le=25)
     ai_a1_enabled: bool = False  # Separate explicit evaluation/activation gate.
     ai_a1_data_transfer_approved: bool = False  # Also requires scoped owner approval.
+    # Unpaid Gemini is isolated to authored synthetic diagnostics.
+    gemini_demo_enabled: bool = False
+    gemini_free_project_confirmed: bool = False
+    gemini_api_key: str = Field(default="",repr=False,exclude=True,validation_alias=AliasChoices("GEMINI_API_KEY","GEMINI_API_KEYS"))
+    gemini_model: str = ""
+    gemini_expected_model_version: str = ""
+    gemini_demo_rpm: int = Field(default=0,ge=0,le=1000)
+    gemini_demo_rpd: int = Field(default=0,ge=0,le=100000)
+    gemini_demo_tpm: int = Field(default=0,ge=0,le=10000000)
     ai_openai_api_key: str = Field(default="", repr=False, exclude=True,
         validation_alias=AliasChoices("AI_OPENAI_API_KEY", "OPENAI_API_KEY"))
     outbox_dispatch_enabled: bool = False  # Metadata-only dispatcher, never AI activation.

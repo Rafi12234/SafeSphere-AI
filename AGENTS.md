@@ -11,3 +11,5 @@ Read [engineering handbook](docs/engineering/README.md), [current state](docs/en
 - A1–A5/MCP target only; independent versioned findings, tested routing, human review. No invented evidence or legal verdict, no automated outbound complaint/moderation without exact version/recipient/attachment approval. Manual export default.
 - Actual provider cost, immutable prices and budget checks; eligible 30% markup not margin; no guessed model costs.
 - Use [workflow](docs/engineering/17_WORKFLOW_AND_DECISIONS.md), task ID, peer review, branch/PR, successful backend and frontend CI, merge main and verify SHA. If checks fail/pending, report rather than bypass. Update [implementation tracker](docs/engineering/16_IMPLEMENTATION_PLAN.md) and change log every PR. No production DB/Meta/deploy changes during docs/tests.
+
+- Unpaid Gemini route is authored synthetic diagnostic only; no real Page content, cross-project quota hopping, or retry on ambiguous dispatch. Preserve original provider approvals and billing.

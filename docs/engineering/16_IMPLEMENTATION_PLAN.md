@@ -266,3 +266,5 @@ SS-038: isolated 10-tenant aggregate harness, smoke 10K, explicit full 10M, real
 SS-039: opt-in shared auth rate limit before password work, hashed account keys, bounded input, owner-only modern deletion dependency inventory, guarded local purge, privacy settings and atomic expired revision cleanup. Real provider/backup erasure, legal review, end-to-end accessibility and broader deletion execution remain external/review gates. CI pending.
 
 SS-041: exact-commit evidence bundle validation and read-only environment checklist, separate private/public evidence sets and deliberately pending template. Never authorizes release. Added disposable private-object copy/restore and A5 actual ledger reconciliation assertions; CI pending. SS-040 remains external. No production activation.
+
+Gemini unpaid demo follow-up: isolated synthetic A1/A2/A4/A5 diagnostics, shared local quota/credential replacement and exact Gemini usage. Real worker integration/registry/ledger and real-data provider terms remain open. No quota hopping or real Page transfers in this route. CI pending.
