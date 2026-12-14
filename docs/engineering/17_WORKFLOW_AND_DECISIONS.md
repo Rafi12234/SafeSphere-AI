@@ -232,3 +232,5 @@ SS-038: isolated aggregate harness and explicit full 10M job, bounded scope/late
 SS-039: opt-in auth throttling, bounded login input, modern privacy dependency review and owner UI; atomic revision expiry and active A4 actor check. No external legal or deletion signoff. CI pending.
 
 SS-041: exact-commit release evidence bundle consistency checks and optional read-only environment checks, distinct private/public required gates, no approval or deployment. Added private-object disposable restore and A5 actual ledger assertions. CI pending; actual release signoff external.
+
+Gemini free-demo decision: one project, multiple credential replacements only for explicit invalid key, shared caps and ambiguous hold, synthetic fixtures only, original real OpenAI pipeline unchanged. No real-data activation or quota bypass. CI pending.
