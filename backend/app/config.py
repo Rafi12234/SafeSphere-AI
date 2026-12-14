@@ -1,5 +1,6 @@
 from functools import lru_cache
 from pathlib import Path
+from typing import Literal
 
 from pydantic import AliasChoices, Field
 from pydantic_settings import BaseSettings, SettingsConfigDict
@@ -69,6 +70,10 @@ class Settings(BaseSettings):
     ai_a1_microbatch_size: int = Field(default=1,ge=1,le=25)
     ai_a1_enabled: bool = False  # Separate explicit evaluation/activation gate.
     ai_a1_data_transfer_approved: bool = False  # Also requires scoped owner approval.
+    # Local-only alternative for real Page inference without a paid API.
+    ai_real_provider: Literal["openai","ollama_local"] = "openai"
+    ai_local_inference_enabled: bool = False
+    ai_local_inference_isolated: bool = False
     # Unpaid Gemini is isolated to authored synthetic diagnostics.
     gemini_demo_enabled: bool = False
     gemini_free_project_confirmed: bool = False

@@ -36,7 +36,7 @@ def readiness(engine,settings):
     report["a2_configured"]=configured(settings) and report["schema_ready"] and report["media_schema_ready"]
     return report
 
-def candidate(db,workspace,job,pool):
+def candidate(db,workspace,job,pool,settings=None):
     # Let the capture worker finish before claiming visual inference. Never
     # waste inference attempts waiting for an active capture lease.
     row=db.execute(text("""SELECT t.*,m.model_revision_id,cm.capture_status,
@@ -61,7 +61,7 @@ def candidate(db,workspace,job,pool):
     if row is None:
         return None
     ident=SimpleNamespace(job_id=job,model_revision_id=row["model_revision_id"])
-    if _approved(db,dict(row),ident) is None:
+    if _approved(db,dict(row),ident,settings) is None:
         return None
     return row["id"]
 
@@ -71,7 +71,7 @@ def process_one_media_stage(engine,settings,workspace,job,pool,*,client_factory=
     if not configured(settings):
         return "disabled"
     with Session(engine) as db:
-        ident=candidate(db,workspace,job,pool)
+        ident=candidate(db,workspace,job,pool,settings)
     if ident is None:
         return "idle"
     task=claim_task(engine,pool,workspace_id=workspace,job_id=job,task_id=ident,real_only=True,lease_seconds=600)

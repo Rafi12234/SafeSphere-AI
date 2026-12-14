@@ -15,17 +15,22 @@ from app.config import get_settings
 from app.db import get_engine
 from app.models import CommentIngestionJob,SocialConnection
 from test_ingestion_integration import account,fixture_page
-from test_a1_provider import response
+from test_a1_provider import response,result
 
 @pytest.mark.skipif(os.getenv("SAFESPHERE_RUN_DB_TESTS")!="1",reason="Disposable PostgreSQL required")
-def test_approved_run_history_and_fresh_lanes(monkeypatch):
+@pytest.mark.parametrize("provider",["openai","ollama_local"])
+def test_approved_run_history_and_fresh_lanes(monkeypatch,provider):
+    local=provider=="ollama_local"
+    revision="a"*64 if local else "fixture"
+    rates={"input_tokens":"0","cached_input_tokens":"0","output_tokens":"0"} if local else {"input_tokens":"0.00001","cached_input_tokens":"0.000001","output_tokens":"0.00002"}
     url=urlsplit(os.environ["DATABASE_URL"])
     assert url.hostname in ("localhost","127.0.0.1") and url.username=="safesphere_ci"
     settings=get_settings().model_copy(update={"ai_real_runs_enabled":True,"comment_ingestion_enabled":True,
         "meta_gateway_enabled":True,"outbox_dispatch_enabled":True,"meta_webhook_enabled":True,
         "ai_a1_enabled":True,"ai_a1_data_transfer_approved":True,"ai_a2_enabled":True,
         "ai_a2_data_transfer_approved":True,"ai_a2_decoder_isolation_approved":True,
-        "ai_openai_api_key":"fixture-real-run-key","media_storage_enabled":True,
+        "ai_real_provider":provider,"ai_local_inference_enabled":local,"ai_local_inference_isolated":local,
+        "ai_openai_api_key":"" if local else "fixture-real-run-key","media_storage_enabled":True,
         "media_s3_bucket":"fixture-media","media_s3_access_key":"fixture","media_s3_secret_key":"fixture",
         "facebook_token_encryption_key":Fernet.generate_key().decode()})
     client,w=account();outsider,ow=account()
@@ -39,15 +44,14 @@ def test_approved_run_history_and_fresh_lanes(monkeypatch):
             models={};names={}
             for stage in real_run.STAGES:
                 adapter=a1_provider if stage=="text" else a2_provider
-                names[stage]="fixture-"+stage+"-"+uuid4().hex
+                names[stage]="fixture-"+stage+"-"+uuid4().hex+(":local" if local else "")
                 m=db.execute(text("""INSERT INTO model_registry(provider,model_id,revision,stage,capability_key,
-                    verification_source,verified_at,enabled) VALUES('openai',:name,'fixture',:stage,:key,'CI fixture only',now(),true)
-                    RETURNING id"""),{"name":names[stage],"stage":stage,"key":digest("fixture-"+stage)}).scalar_one()
+                    verification_source,verified_at,enabled) VALUES(:provider,:name,:revision,:stage,:key,'CI fixture only',now(),true)
+                    RETURNING id"""),{"name":names[stage],"stage":stage,"key":digest("fixture-"+stage),"provider":provider,"revision":revision}).scalar_one()
                 models[stage]=m
                 price=db.execute(text("""INSERT INTO ai_price_catalog(model_revision_id,mode,currency,rates,markup_eligible,
-                    source,effective_at,verified_at) VALUES(:m,'online','USD',
-                    '{"input_tokens":"0.00001","cached_input_tokens":"0.000001","output_tokens":"0.00002"}',true,
-                    'CI fixture only',now(),now()) RETURNING id"""),{"m":m}).scalar_one()
+                    source,effective_at,verified_at) VALUES(:m,:mode,'USD',CAST(:rates AS jsonb),:markup,
+                    'CI fixture only',now(),now()) RETURNING id"""),{"m":m,"mode":"internal" if local else "online","rates":json.dumps(rates),"markup":not local}).scalar_one()
                 values={"m":m,"price":price,"prompt":adapter.PROMPT_KEY,"policy":adapter.POLICY_KEY,
                     "extractor":adapter.EXTRACTOR_KEY,"artifact":digest("fixture")}
                 if stage=="text":
@@ -65,11 +69,11 @@ def test_approved_run_history_and_fresh_lanes(monkeypatch):
         with pytest.raises(ValueError):
             start()
         with Session(engine) as db:
-            params={"w":w,"c":c,"p":p,"owner":owner,"policy":a1_provider.POLICY_KEY}
+            params={"w":w,"c":c,"p":p,"owner":owner,"policy":a1_provider.POLICY_KEY,"provider":provider}
             db.execute(text("""INSERT INTO ai_text_transfer_approvals(workspace_id,connection_id,provider,policy_key,
-                approved_by,approved_at,expires_at) VALUES(:w,:c,'openai',:policy,:owner,now(),now()+interval '1 hour')"""),params)
+                approved_by,approved_at,expires_at) VALUES(:w,:c,:provider,:policy,:owner,now(),now()+interval '1 hour')"""),params)
             db.execute(text("""INSERT INTO ai_media_transfer_approvals(workspace_id,connection_id,provider,policy_key,
-                approved_by,approved_at,expires_at) VALUES(:w,:c,'openai',:policy,:owner,now(),now()+interval '1 hour')"""),
+                approved_by,approved_at,expires_at) VALUES(:w,:c,:provider,:policy,:owner,now(),now()+interval '1 hour')"""),
                 {**params,"policy":a2_provider.POLICY_KEY})
             db.execute(text("""INSERT INTO post_webhook_subscriptions(post_id,workspace_id,connection_id,enabled)
                 VALUES(:p,:w,:c,true)"""),params)
@@ -79,7 +83,7 @@ def test_approved_run_history_and_fresh_lanes(monkeypatch):
         with pytest.raises(ValueError,match="cap"):
             start(cap_usd="11")
         with pytest.raises(ValueError,match="disabled"):
-            real_run.start_run(engine,settings.model_copy(update={"ai_openai_api_key":""}),w,p,owner,models=models,cap_usd="5")
+            real_run.start_run(engine,settings.model_copy(update={"ai_local_inference_enabled":False} if local else {"ai_openai_api_key":""}),w,p,owner,models=models,cap_usd="5")
         from app import analysis_api
         from test_ingestion_integration import ORIGIN
         settings=settings.model_copy(update={"ai_public_launch_enabled":True,"ai_real_scheduler_enabled":True,
@@ -110,6 +114,16 @@ def test_approved_run_history_and_fresh_lanes(monkeypatch):
             return {"comments":[{"id":"hist-two","message":"second"}],"next_cursor":None}
         monkeypatch.setattr(ingestion_worker,"fetch_comment_batch",fetch)
         def transport(request):
+            if local:
+                assert request.url.host=="127.0.0.1"
+                if request.url.path.endswith("/tags"):
+                    return httpx.Response(200,json={"models":[{"name":name,"model":name,"digest":revision} for name in names.values()]})
+                assert request.url.path.endswith("/chat")
+                body=json.loads(request.content);data=json.loads(body["messages"][1]["content"])
+                assert body["model"]==names["text"]
+                identity=SimpleNamespace(comment_id=data["comment_id"],content_version=data["content_version"])
+                return httpx.Response(200,json={"model":names["text"],"done":True,"done_reason":"stop","prompt_eval_count":100,"eval_count":20,
+                    "message":{"role":"assistant","content":json.dumps(result(identity))}})
             body=json.loads(request.content)
             data=json.loads(body["input"][1]["content"])
             identity=SimpleNamespace(comment_id=data["comment_id"],content_version=data["content_version"])
@@ -147,6 +161,11 @@ def test_approved_run_history_and_fresh_lanes(monkeypatch):
             assert db.execute(text("SELECT count(*) FROM analysis_run_current WHERE job_id=:j AND outcome='analyzed'"),{"j":j}).scalar_one()==3
             assert db.execute(text("""SELECT count(*) FROM ai_cost_events e JOIN ai_cost_reservations r ON r.id=e.reservation_id
                 WHERE r.job_id=:j"""),{"j":j}).scalar_one()==3
+            receipt=db.execute(text("""SELECT count(*) FILTER(WHERE e.provider=:provider) AS provider_count,
+                count(*) FILTER(WHERE e.total_usd=0) AS zero_count FROM ai_cost_events e
+                JOIN ai_cost_reservations r ON r.id=e.reservation_id WHERE r.job_id=:j"""),{"j":j,"provider":provider}).mappings().one()
+            assert receipt["provider_count"]==3
+            assert receipt["zero_count"]==(3 if local else 0)
             db.execute(text("UPDATE ai_text_transfer_approvals SET revoked_at=now() WHERE workspace_id=:w"),{"w":w})
             db.commit()
         assert real_run.process_one(engine,settings,w,j,"fresh")=="blocked"

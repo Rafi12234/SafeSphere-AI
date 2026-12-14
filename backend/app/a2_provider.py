@@ -13,6 +13,7 @@ import re
 from types import SimpleNamespace
 from sqlalchemy import text
 from sqlalchemy.orm import Session
+from . import local_provider
 from .a1_provider import (key_configured,strict_schema,POLICY_TEXT,send_request,
     decode_usage,structured_output)
 from .ai_media_contract import MediaStageOutput,prepare_media_stage,validate_media_output
@@ -50,15 +51,19 @@ class ApprovedMediaConfig:
     max_image_tokens_per_frame:int
     approval_id:object
     transfer_id:object
+    provider:str='openai'
+    revision:str=''
 
 def configured(settings):
     return bool(settings.ai_a2_enabled and settings.ai_a2_data_transfer_approved
-        and settings.ai_a2_decoder_isolation_approved and key_configured(settings) and storage_configured(settings))
+        and settings.ai_a2_decoder_isolation_approved and (local_provider.enabled(settings) if local_provider.selected(settings)==local_provider.PROVIDER else key_configured(settings)) and storage_configured(settings))
 
-def _approved(db,task,identity):
+def _approved(db,task,identity,settings=None):
     if task["pool"] not in STAGES:
         return None
-    row=db.execute(text("""SELECT g.model_id,p.id AS price_id,p.rates,a.max_input_tokens,a.max_output_tokens,
+    provider=local_provider.selected(settings)
+    mode="internal" if provider==local_provider.PROVIDER else "online"
+    row=db.execute(text("""SELECT g.model_id,g.revision,p.markup_eligible,p.id AS price_id,p.rates,a.max_input_tokens,a.max_output_tokens,
         a.max_image_tokens_per_frame,a.id AS approval_id,t.id AS transfer_id
         FROM analysis_batches b JOIN analysis_runs r ON r.job_id=b.job_id
         JOIN analysis_run_models m ON m.job_id=r.job_id AND m.stage=:pool
@@ -71,16 +76,16 @@ def _approved(db,task,identity):
         JOIN workspace_memberships wm ON wm.workspace_id=t.workspace_id AND wm.user_id=t.approved_by
         WHERE b.id=:batch_id AND b.status='open' AND r.job_id=:job AND r.profile='real' AND r.status='active'
           AND r.budget_approved AND r.workspace_id=:workspace_id AND r.connection_id=:connection_id AND r.post_id=:post_id
-          AND g.id=:model AND g.provider='openai' AND g.enabled
+          AND g.id=:model AND g.provider=:provider AND g.enabled
           AND m.prompt_key=:prompt AND m.policy_key=:policy AND m.extractor_key=:extractor
-          AND p.mode='online' AND p.currency='USD' AND p.effective_at<=now() AND p.verified_at<=now()
+          AND p.mode=:mode AND p.currency='USD' AND p.effective_at<=now() AND p.verified_at<=now()
           AND NOT EXISTS(SELECT 1 FROM ai_price_catalog n WHERE n.model_revision_id=p.model_revision_id AND n.mode=p.mode
               AND n.effective_at<=now() AND n.verified_at<=now() AND n.effective_at>p.effective_at)
           AND a.approved_at<=now() AND a.expires_at>now() AND a.revoked_at IS NULL
           AND t.approved_at<=now() AND t.expires_at>now() AND t.revoked_at IS NULL
           AND wm.role='owner' AND wm.status='active'
         ORDER BY a.approved_at DESC,t.approved_at DESC LIMIT 1 FOR SHARE OF a,t,g,p,wm"""),
-        {**task,"job":identity.job_id,"model":identity.model_revision_id,
+        {**task,"job":identity.job_id,"model":identity.model_revision_id,"provider":provider,"mode":mode,
          "prompt":PROMPT_KEY,"policy":POLICY_KEY,"extractor":EXTRACTOR_KEY}).mappings().one_or_none()
     if not row:
         return None
@@ -90,10 +95,10 @@ def _approved(db,task,identity):
             return None
     except ValueError:
         return None
-    if not re.fullmatch(r"[A-Za-z0-9._:-]{1,200}",row["model_id"]):
+    if not local_provider.price_ok(provider,row["model_id"],row["revision"],rates,row["markup_eligible"]) or not re.fullmatch(r"[A-Za-z0-9._:-]{1,200}",row["model_id"]):
         return None
     return ApprovedMediaConfig(row["model_id"],row["price_id"],row["max_input_tokens"],row["max_output_tokens"],
-        row["max_image_tokens_per_frame"],row["approval_id"],row["transfer_id"])
+        row["max_image_tokens_per_frame"],row["approval_id"],row["transfer_id"],provider,row["revision"])
 
 def request_body(identity,prepared,approval):
     if identity.stage!=prepared.source.kind or identity.comment_id!=prepared.source.comment_id or identity.content_version!=prepared.source.content_version:
@@ -153,7 +158,7 @@ def execute_claimed_media(engine,settings,task_id,owner,*,client_factory=None,st
         config=db.execute(text("""SELECT b.job_id,m.model_revision_id FROM analysis_batches b
             JOIN analysis_run_models m ON m.job_id=b.job_id AND m.stage=:pool
             WHERE b.id=:batch_id"""),task).mappings().one_or_none()
-        if not config or _approved(db,task,SimpleNamespace(**config)) is None:
+        if not config or _approved(db,task,SimpleNamespace(**config),settings) is None:
             return "blocked"
     try:
         kwargs={"storage_factory":storage_factory} if storage_factory is not None else {}
@@ -166,7 +171,7 @@ def execute_claimed_media(engine,settings,task_id,owner,*,client_factory=None,st
     identity,prepared=pair
     with Session(engine) as db:
         task=_lock_task(db,task_id,owner)
-        approval=_approved(db,task,identity) if task and _identity(db,task,identity.input_hash,identity.context_hash)==identity else None
+        approval=_approved(db,task,identity,settings) if task and _identity(db,task,identity.input_hash,identity.context_hash)==identity else None
         workspace=task["workspace_id"] if task else None
     if approval is None:
         return "blocked"
@@ -181,12 +186,15 @@ def execute_claimed_media(engine,settings,task_id,owner,*,client_factory=None,st
         max_units={"input_tokens":approval.max_input_tokens,"cached_input_tokens":0,"output_tokens":approval.max_output_tokens})
     if rid is None:
         return "blocked"
-    if not mark_submitted(engine,identity,owner,rid,approval_guard=lambda db,row:_approved(db,row,identity)==approval):
+    if not mark_submitted(engine,identity,owner,rid,approval_guard=lambda db,row:_approved(db,row,identity,settings)==approval):
         release_unsubmitted(engine,workspace,rid)
         return "blocked"
     try:
-        response=send_request(settings,body,rid,client_factory=client_factory)
-        request_id,units=decode_usage(response,approval)
+        if approval.provider==local_provider.PROVIDER:
+            request_id,units,local_value=local_provider.run(settings,body,approval,rid,client_factory=client_factory)
+        else:
+            response=send_request(settings,body,rid,client_factory=client_factory)
+            request_id,units=decode_usage(response,approval)
         event=settle_usage(engine,workspace,rid,provider_request_id=request_id,actual_units=units)
         if event is None:
             raise ValueError("Usage not confirmed")
@@ -194,7 +202,8 @@ def execute_claimed_media(engine,settings,task_id,owner,*,client_factory=None,st
         mark_ambiguous(engine,workspace,rid)
         return "ambiguous"
     try:
-        output=decode_output(response,identity,prepared)
+        output=(validate_media_output(MediaStageOutput.model_validate(local_value),prepared).model_dump(mode="json")
+            if approval.provider==local_provider.PROVIDER else decode_output(response,identity,prepared))
         if commit_result(engine,identity,owner,output,cost_event_id=event,media_prepared=prepared):
             return "completed"
         return "stale"

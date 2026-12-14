@@ -8,6 +8,7 @@ from pathlib import Path
 from types import SimpleNamespace
 from uuid import uuid4
 from app import a1_provider as a1,a2_provider as a2,a4_provider as a4,a5_provider as a5,gemini_demo_transport as g
+from app.provider_projection import project
 from app.ai_text import build_input,TextStageOutput,validate_against_input
 from app.ai_media_contract import MediaStageOutput,validate_media_output
 from .a2_live_eval import prepare
@@ -49,10 +50,12 @@ def main():
     if not g.configured(s):raise SystemExit("Configure and confirm a single unpaid Gemini project first")
     body,validate,bound=fixture(args.stage,s.gemini_model)
     # A single stable path shared by all stages/keys in this local checkout.
+    restore=lambda value:value
+    if args.stage in ('text','image','gif','video'):body,restore=project(body)
     guard=g.Guard(Path(__file__).resolve().parents[1]/"eval_runs"/"gemini-demo-quota.sqlite3",s)
     try:
         ident,usage,value=g.dispatch(s,guard,body,bound)
-        result=validate(value) if value is not None else None
+        result=validate(restore(value)) if value is not None else None
     except g.Blocked as exc:raise SystemExit(str(exc)) from None
     except (ValueError,TypeError):raise SystemExit("Synthetic response failed validation; no automatic retry") from None
     print(json.dumps({"stage":args.stage,"synthetic_only":True,"response_id":ident,"usage":usage,"result":result,
