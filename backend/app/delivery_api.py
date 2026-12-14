@@ -63,7 +63,7 @@ def export(case_id:UUID,report_id:UUID,ident:UUID,payload:Export,request:Request
     s=enabled();a,w,c,sid=delivery.scope(db,request,case_id)
     row,r=delivery.export_fence(db,w,c,a,sid,case_id,report_id,ident,payload.expected_package_hash,payload.approval_id)
     h=r["document_sha256"];key=r["document_storage_key"];size=r["document_size"]
-    if key!=a4_reports.report_key(w,c,report_id,h):raise HTTPException(409,"Report integrity failure")
+    if not a4_reports.valid_report_key(key,w,c,report_id,h):raise HTTPException(409,"Report integrity failure")
     db.commit()
     try:raw=a4_reports.read_pdf(PrivateStorage(s),key,h,size)
     except StorageError:raise HTTPException(502,"Verified report unavailable") from None

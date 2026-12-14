@@ -87,6 +87,11 @@ class Settings(BaseSettings):
         validation_alias=AliasChoices("AI_OPENAI_API_KEY", "OPENAI_API_KEY"))
     outbox_dispatch_enabled: bool = False  # Metadata-only dispatcher, never AI activation.
     media_storage_enabled: bool = False
+    media_storage_provider: Literal["s3","cloudinary"] = "s3"
+    cloudinary_cloud_name: str = ""
+    cloudinary_api_key: str = Field(default="",repr=False,exclude=True)
+    cloudinary_api_secret: str = Field(default="",repr=False,exclude=True)
+    cloudinary_erasure_approved: bool = False
     media_cleanup_enabled: bool = False  # Explicit reviewed operator cleanup only.
     media_s3_endpoint: str = ""  # Empty uses AWS default; HTTPS only except explicit local MinIO.
     media_s3_bucket: str = ""

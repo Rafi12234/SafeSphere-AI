@@ -14,7 +14,7 @@ from .ai_results import digest
 from .ai_costs import amount,calculate,canonical,quantities,_exceeds
 from .policy_retrieval import search
 from .policy_citations import candidate_citations,Citation,verify_all
-from .media_storage import PrivateStorage,StorageError,storage_configured
+from .media_storage import PrivateStorage,StorageError,storage_configured,storage_key,logical_key
 
 def now():return datetime.now(timezone.utc)
 def plain(value):return jsonable_encoder(value)
@@ -170,6 +170,9 @@ def settle(engine,row,raw):
 def report_key(w,c,report,hash):
     return f"workspaces/{w}/connections/{c}/reports/{report}/{hash}.pdf"
 
+def valid_report_key(key,w,c,report,hash):
+    return logical_key(key)==report_key(w,c,report,hash)
+
 def read_pdf(store,key,hash,size):
     stream=store.open_verified(key,hash,size,"application/pdf")
     try:
@@ -198,7 +201,7 @@ def render_job(engine,settings,row,*,storage_factory=PrivateStorage):
         db.commit()
     try:
         raw=report_pdf.render(manifest);hash=sha256(raw).hexdigest();size=len(raw)
-        key=report_key(row["workspace_id"],row["connection_id"],row["report_id"],hash)
+        key=storage_key(settings,report_key(row["workspace_id"],row["connection_id"],row["report_id"],hash))
         with Session(engine) as db:
             db.execute(text("SELECT id FROM workspaces WHERE id=:w FOR UPDATE"),{"w":row["workspace_id"]})
             current=db.execute(text("SELECT * FROM a4_report_jobs WHERE id=:id AND status='rendering' AND lease_owner=:owner FOR UPDATE"),

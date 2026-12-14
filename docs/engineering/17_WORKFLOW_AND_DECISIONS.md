@@ -238,3 +238,7 @@ Gemini free-demo decision: one project, multiple credential replacements only fo
 Private demo no-card alternative: keep unpaid Gemini synthetic; real data optional evaluated loopback local model (Ollama) with no cloud, digest check and zero vendor-rate internal ledger; A4/A5 deterministic local modes. Read-only schema and mapping audit, no production schema changes. CI pending.
 
 Local provider CI correction: new forward 0037 approval allowlist migration and isolated audit fixtures; no weakening of global readiness or approval scope. CI pending.
+
+Storage decision: preserve S3 default, optional authenticated Cloudinary REST backend with account-fingerprinted keys and full SHA verification; no implicit object migration or public delivery, operator-reviewed deletion. CI pending.
+
+Scale CI configuration decision: isolated PostgreSQL max_wal_size=4GB to reduce fixture-induced checkpoint contention, verify actual setting and retain fsync, synchronous_commit and full_page_writes; no relaxation of performance gates. Report environment with measurements; production performance not inferred.

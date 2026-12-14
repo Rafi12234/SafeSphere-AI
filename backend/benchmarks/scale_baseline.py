@@ -161,8 +161,11 @@ def run():
         assert conn.execute(text("SELECT current_database()")).scalar_one()=="safesphere_bench"
         assert conn.execute(text("SELECT count(*) FROM social_comments")).scalar_one()==0
         version=conn.execute(text("SHOW server_version")).scalar_one()
+        pg_config={r.name:{"setting":r.setting,"unit":r.unit} for r in conn.execute(text(
+            "SELECT name,setting,unit FROM pg_settings WHERE name IN ('max_wal_size','checkpoint_timeout','checkpoint_completion_target','fsync','synchronous_commit','full_page_writes')"))}
+        assert all(pg_config[name]["setting"]=="on" for name in ("fsync","synchronous_commit","full_page_writes")), "Durable writes required for benchmark"
     report={"kind":"synthetic_disposable","postgres":version,"python":platform.python_version(),
-            "cpu_count":os.cpu_count(),"platform":platform.platform(),"seed_batch":SEED_BATCH,"scales":[]}
+            "cpu_count":os.cpu_count(),"platform":platform.platform(),"seed_batch":SEED_BATCH,"postgres_config":pg_config,"scales":[]}
     if Path("/proc/meminfo").exists():
         report["memory"]=Path("/proc/meminfo").read_text().splitlines()[0]
     out=Path("scale-report.json")

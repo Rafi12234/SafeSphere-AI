@@ -18,7 +18,40 @@ class StorageError(Exception):
     pass
 
 
+CLOUD_PREFIX=re.compile(r"cloudinary/[0-9a-f]{32}/")
+
+def provider(settings):
+    return getattr(settings,"media_storage_provider","s3")
+
+def cloud_configured(settings):
+    return bool(settings.media_storage_enabled
+        and re.fullmatch(r"[A-Za-z0-9_-]{1,100}",getattr(settings,"cloudinary_cloud_name",""))
+        and re.fullmatch(r"[A-Za-z0-9_-]{1,128}",getattr(settings,"cloudinary_api_key",""))
+        and re.fullmatch(r"[A-Za-z0-9_-]{1,256}",getattr(settings,"cloudinary_api_secret","")))
+
+def storage_namespace(settings):
+    if provider(settings)=="s3":return ""
+    if provider(settings)=="cloudinary" and cloud_configured(settings):
+        return "cloudinary/"+hashlib.sha256(settings.cloudinary_cloud_name.encode()).hexdigest()[:32]+"/"
+    raise StorageError("Private media storage is not configured")
+
+def storage_key(settings,key):
+    return storage_namespace(settings)+key
+
+def logical_key(key):
+    if not isinstance(key,str):return None
+    match=CLOUD_PREFIX.match(key)
+    return key[match.end():] if match else key
+
+def key_matches_provider(settings,key):
+    try:
+        logical=logical_key(key)
+        return logical is not None and key==storage_key(settings,logical)
+    except StorageError:return False
+
 def storage_configured(settings):
+    if provider(settings)=="cloudinary":return cloud_configured(settings)
+    if provider(settings)!="s3":return False
     if not (settings.media_storage_enabled and settings.media_s3_access_key and settings.media_s3_secret_key
             and re.fullmatch(r"[a-z0-9][a-z0-9.-]{1,61}[a-z0-9]",settings.media_s3_bucket)):
         return False
@@ -45,13 +78,20 @@ def object_key(workspace,connection,sha,asset_id=None):
 
 def valid_object_key(key,workspace,connection,sha,asset_id):
     try:
-        return key in (object_key(workspace,connection,sha),
+        return logical_key(key) in (object_key(workspace,connection,sha),
                        object_key(workspace,connection,sha,asset_id))
     except (TypeError,ValueError):
         return False
 
 
 class PrivateStorage:
+    # Compatibility factory: all existing callers retain the same contract.
+    def __new__(cls,settings=None):
+        if cls is PrivateStorage and settings is not None and provider(settings)=="cloudinary":
+            from .cloudinary_storage import CloudinaryStorage
+            return CloudinaryStorage(settings)
+        return super().__new__(cls)
+
     def __init__(self,settings):
         if not storage_configured(settings):
             raise StorageError("Private media storage is not configured")
@@ -65,7 +105,13 @@ class PrivateStorage:
         except (BotoCoreError,ValueError):
             raise StorageError("Private storage configuration unavailable") from None
 
+    @staticmethod
+    def _s3_key(key):
+        if not isinstance(key,str) or key.startswith('cloudinary/'):
+            raise StorageError('Storage provider mismatch')
+
     def _head(self,key):
+        self._s3_key(key)
         try:
             return self.client.head_object(Bucket=self.bucket,Key=key)
         except ClientError as exc:
@@ -110,6 +156,7 @@ class PrivateStorage:
         Versioned or suspended buckets require a separate approved all-version
         erasure protocol. Do not treat a delete marker as physical deletion.
         """
+        self._s3_key(key)
         try:
             versioning=self.client.get_bucket_versioning(Bucket=self.bucket)
             if versioning.get("Status") is not None or versioning.get("MFADelete") is not None:
@@ -129,6 +176,7 @@ class PrivateStorage:
             raise StorageError("Private media deletion unavailable") from None
 
     def open_verified(self,key,sha,size,mime,selection=None):
+        self._s3_key(key)
         params={"Bucket":self.bucket,"Key":key}
         if selection is not None:
             start,end=selection

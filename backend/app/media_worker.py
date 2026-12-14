@@ -7,7 +7,7 @@ from sqlalchemy import select,text
 from sqlalchemy.orm import Session
 
 from .media_download import download_media,MediaUnavailable,MediaRetry
-from .media_storage import PrivateStorage,StorageError,storage_configured,object_key,valid_object_key
+from .media_storage import PrivateStorage,StorageError,storage_configured,object_key,valid_object_key,storage_key,key_matches_provider
 from .models import SocialConnection,SocialComment,Workspace
 
 MAX_ATTEMPTS=5
@@ -68,9 +68,10 @@ def _fail(engine,e,status,error):
             _finish(db,e,status,error,min(300,2**min(e["capture_attempts"],8)))
             db.commit()
 
-def _reserve(engine,e,credential,sha,size,mime):
+def _reserve(engine,e,credential,sha,size,mime,settings=None):
     new_id=uuid4()
     key=object_key(e["workspace_id"],e["connection_id"],sha,new_id)
+    if settings is not None:key=storage_key(settings,key)
     with Session(engine) as db:
         scope=_scope(db,e,lock=True)
         if not _leased(db,e):
@@ -86,7 +87,8 @@ def _reserve(engine,e,credential,sha,size,mime):
             RETURNING id,storage_key,mime_type,file_size_bytes"""),
             {"id":new_id,"w":e["workspace_id"],"c":e["connection_id"],"sha":sha,"key":key,"mime":mime,"size":size}).mappings().one()
         if ((asset["mime_type"],asset["file_size_bytes"])!=(mime,size)
-                or not valid_object_key(asset["storage_key"],e["workspace_id"],e["connection_id"],sha,asset["id"])):
+                or not valid_object_key(asset["storage_key"],e["workspace_id"],e["connection_id"],sha,asset["id"])
+                or (settings is not None and not key_matches_provider(settings,asset["storage_key"]))):
             raise StorageError("Asset metadata conflict")
         key=asset["storage_key"]
         # Persist the reference before external upload. Crash/revocation leaves a
@@ -137,7 +139,7 @@ def process_one_media(engine,settings,*,storage_factory=PrivateStorage,downloade
         return True
     try:
         with downloader(url,e["media_type"]) as (source,sha,size,mime):
-            reserved=_reserve(engine,e,credential,sha,size,mime)
+            reserved=_reserve(engine,e,credential,sha,size,mime,settings)
             if reserved is None:
                 return True
             asset,key=reserved
