@@ -50,6 +50,21 @@ jobs:
           cache-dependency-path: backend/requirements-dev.txt
       - name: Install dependencies
         run: python -m pip install -r requirements-dev.txt
+      # The fixture loads several GB of WAL in minutes. Keep normal durable
+      # writes enabled, but size the disposable database's checkpoint budget.
+      - name: Configure and verify isolated benchmark WAL capacity
+        env:
+          PGPASSWORD: isolated-benchmark-only
+        run: |
+          psql -h localhost -U safesphere_bench -d safesphere_bench -v ON_ERROR_STOP=1 -c "ALTER SYSTEM SET max_wal_size = '4GB'"
+          psql -h localhost -U safesphere_bench -d safesphere_bench -v ON_ERROR_STOP=1 -c "SELECT pg_reload_conf()"
+          for attempt in 1 2 3 4 5; do
+            value=$(psql -h localhost -U safesphere_bench -d safesphere_bench -Atc "SHOW max_wal_size")
+            if [ "$value" = "4GB" ]; then break; fi
+            sleep 1
+          done
+          test "$value" = "4GB"
+          psql -h localhost -U safesphere_bench -d safesphere_bench -v ON_ERROR_STOP=1 -c "SELECT name, setting, unit FROM pg_settings WHERE name IN ('max_wal_size','checkpoint_timeout','checkpoint_completion_target','fsync','synchronous_commit','full_page_writes') ORDER BY name"
       - name: Initialize isolated PostgreSQL
         env:
           PGPASSWORD: isolated-benchmark-only
