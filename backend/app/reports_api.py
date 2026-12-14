@@ -80,7 +80,7 @@ def detail(case_id:UUID,report_id:UUID,request:Request,db:SessionDep):
 def pdf(case_id:UUID,report_id:UUID,request:Request,db:SessionDep):
     settings=enabled();actor,w,c=case_scope(db,request,case_id)
     row=report_record(db,w,c,case_id,report_id);hash=row["document_sha256"]
-    if row["document_storage_key"]!=a4_reports.report_key(w,c,report_id,hash):raise HTTPException(404,"Report unavailable")
+    if not a4_reports.valid_report_key(row["document_storage_key"],w,c,report_id,hash):raise HTTPException(404,"Report unavailable")
     key=row["document_storage_key"];size=row["document_size"]
     db.commit()
     try:raw=a4_reports.read_pdf(PrivateStorage(settings),key,hash,size)

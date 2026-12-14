@@ -69,11 +69,11 @@ def environment(db,s,channel):
         "ai_evidence_enabled","ai_policy_enabled","ai_reports_enabled","ai_mcp_enabled","ai_copilot_enabled",
         "ai_revisions_enabled","ai_delivery_enabled","billing_enabled","ops_enabled","security_hardening_enabled","telegram_enabled"):
         if not getattr(s,flag):issues.append("disabled:"+flag)
-    from .media_storage import storage_configured
+    from .media_storage import storage_configured,provider
     from .telegram import configured as telegram_configured
     from .real_run import configured as real_configured
     from .analysis_api import default_models
-    if not storage_configured(s) or s.media_s3_allow_local_http:issues.append("private_storage_configuration_missing")
+    if not storage_configured(s) or (provider(s)=='s3' and s.media_s3_allow_local_http):issues.append("private_storage_configuration_missing")
     if not telegram_configured(s):issues.append("telegram_configuration_missing")
     if not real_configured(s) or not default_models(s):issues.append("real_model_configuration_missing")
     if len(s.ops_metrics_token)<32:issues.append("operator_metrics_token_missing")

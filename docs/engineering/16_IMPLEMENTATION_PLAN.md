@@ -272,3 +272,5 @@ Gemini unpaid demo follow-up: isolated synthetic A1/A2/A4/A5 diagnostics, shared
 Private no-paid-API follow-up: optional loopback-only local A1/A2 route preserving real run/approval/receipt contracts; A4/A5 local modes retained, ephemeral comment identity projection for local and synthetic Gemini. Database read-only preflight checks 0036 and expected tables/views. CI pending; actual runtime evaluation/isolation and migrations remain gates. Gemini real raw-data route not enabled.
 
 CI correction: 0037 explicitly allows reviewed ollama_local text/media approvals; production preflight remains global and fail-closed, scoped CI fixtures verify clean and inconsistent mappings. No production migration applied.
+
+SS-044 extension: selectable authenticated Cloudinary adapter for originals, GIF/video and PDF, scoped provider-specific keys, byte integrity and existing private endpoints. Mock tests plus existing S3 integration; live account and erasure review pending. CI pending.

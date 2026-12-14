@@ -13,3 +13,5 @@ Read [engineering handbook](docs/engineering/README.md), [current state](docs/en
 - Use [workflow](docs/engineering/17_WORKFLOW_AND_DECISIONS.md), task ID, peer review, branch/PR, successful backend and frontend CI, merge main and verify SHA. If checks fail/pending, report rather than bypass. Update [implementation tracker](docs/engineering/16_IMPLEMENTATION_PLAN.md) and change log every PR. No production DB/Meta/deploy changes during docs/tests.
 
 - Unpaid Gemini route is authored synthetic diagnostic only; no real Page content, cross-project quota hopping, or retry on ambiguous dispatch. Preserve original provider approvals and billing.
+
+- Optional authenticated Cloudinary storage retains original bytes and scoped provider-specific keys; no public URLs, implicit migration, or unreviewed erasure.
