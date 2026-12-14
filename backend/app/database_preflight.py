@@ -1,7 +1,7 @@
 """Read-only operator preflight. No migration, credential disclosure or provider call."""
 import json
 from sqlalchemy import text
-EXPECTED_HEAD="0036_auth_attempts"
+EXPECTED_HEAD="0037_local_provider"
 REQUIRED=set("ai_model_runs alembic_version analysis_batch_members analysis_batch_stages analysis_batches analysis_run_current analysis_run_statistics analysis_runs analysis_stage_receipts audit_logs auth_sessions comment_ingestion_jobs comment_media comment_versions data_deletion_requests evidence_cases evidence_items incident_findings incidents media_assets media_derivatives meta_rate_buckets moderation_actions notification_events oauth_states outbox_events post_statistics post_sync_schedules post_sync_state post_webhook_subscriptions processing_tasks report_versions scan_findings scan_posts scans social_authors social_comments social_connections social_posts usage_ledger users webhook_events workspace_memberships workspaces model_registry analysis_run_models ai_stage_results ai_stage_result_links ai_price_catalog ai_workspace_budgets ai_run_budgets ai_cost_reservations ai_cost_events ai_a1_model_approvals ai_text_transfer_approvals ai_a2_model_approvals ai_media_transfer_approvals ai_incident_groups ai_incident_members ai_incident_queue ai_incident_reviews ai_a1_microbatch_approvals ai_microbatch_calls ai_microbatch_items ai_a1_async_batch_approvals ai_async_batches ai_async_batch_items ai_a1_escalation_approvals analysis_run_text_escalation ai_text_escalation_receipts policy_sources policy_source_versions policy_review_events policy_indexes policy_chunks ai_report_approvals ai_report_transfer_approvals a4_report_jobs ai_report_cost_events ai_copilot_approvals ai_copilot_transfer_approvals a5_turns ai_copilot_cost_events telegram_pairings telegram_links telegram_inbox telegram_feedback telegram_outbox report_revision_threads report_revision_messages report_delivery_packages report_package_approvals report_package_receipts billing_cap_changes billing_statement_reviews billing_adjustments billing_provider_receipts ops_worker_heartbeats ops_health_samples auth_attempt_buckets".split())
 VIEWS={"billing_actual_events","billing_held_reservations"}
 CHECKS={
@@ -17,6 +17,18 @@ CHECKS={
  "asset_scope_mismatch":"""SELECT count(*) FROM comment_media m JOIN media_assets a ON a.id=m.asset_id
  WHERE (m.workspace_id,m.connection_id) IS DISTINCT FROM (a.workspace_id,a.connection_id)""",
 }
+def scope_counts(db,workspace=None):
+    # The operator preflight always uses the global default. Scoped evaluation
+    # is available for isolated CI fixtures, not for declaring global readiness.
+    result={}
+    for name,sql in CHECKS.items():
+        if workspace is None:
+            result[name]=db.execute(text(sql)).scalar_one()
+        else:
+            alias="m" if name in ("media_scope_mismatch","asset_scope_mismatch") else "c"
+            result[name]=db.execute(text(sql+" AND "+alias+".workspace_id=:workspace"),{"workspace":workspace}).scalar_one()
+    return result
+
 def inspect(db):
     db.execute(text("SET TRANSACTION READ ONLY"))
     db.execute(text("SET LOCAL statement_timeout='10000ms'"))
@@ -33,7 +45,7 @@ def inspect(db):
         "vector_available":"policy_chunk_vectors" in tables,"scope_checks":{},"activation":{}}
     core={"social_comments","social_authors","social_posts","comment_versions","comment_media","media_assets","social_connections"}
     if core<=tables:
-        result["scope_checks"]={name:db.execute(text(sql)).scalar_one() for name,sql in CHECKS.items()}
+        result["scope_checks"]=scope_counts(db)
         result["activation"]={
             "real_comments":db.execute(text("SELECT count(*) FROM social_comments WHERE NOT is_demo")).scalar_one(),
             "real_comments_without_author":db.execute(text("SELECT count(*) FROM social_comments WHERE NOT is_demo AND author_id IS NULL")).scalar_one(),
