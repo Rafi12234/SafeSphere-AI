@@ -30,7 +30,7 @@ def launch_ready(db,settings,workspace,connection,actor):
         return False
     try:
         for stage,model in models.items():
-            real_run._model_config(db,workspace,connection.id,stage,model)
+            real_run._model_config(db,workspace,connection.id,stage,model,settings)
     except ValueError:
         return False
     return db.execute(text("""SELECT EXISTS(SELECT 1 FROM ai_workspace_budgets WHERE workspace_id=:w

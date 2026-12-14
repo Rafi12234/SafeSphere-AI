@@ -268,3 +268,5 @@ SS-039: opt-in shared auth rate limit before password work, hashed account keys,
 SS-041: exact-commit evidence bundle validation and read-only environment checklist, separate private/public evidence sets and deliberately pending template. Never authorizes release. Added disposable private-object copy/restore and A5 actual ledger reconciliation assertions; CI pending. SS-040 remains external. No production activation.
 
 Gemini unpaid demo follow-up: isolated synthetic A1/A2/A4/A5 diagnostics, shared local quota/credential replacement and exact Gemini usage. Real worker integration/registry/ledger and real-data provider terms remain open. No quota hopping or real Page transfers in this route. CI pending.
+
+Private no-paid-API follow-up: optional loopback-only local A1/A2 route preserving real run/approval/receipt contracts; A4/A5 local modes retained, ephemeral comment identity projection for local and synthetic Gemini. Database read-only preflight checks 0036 and expected tables/views. CI pending; actual runtime evaluation/isolation and migrations remain gates. Gemini real raw-data route not enabled.

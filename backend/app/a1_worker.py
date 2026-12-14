@@ -12,6 +12,7 @@ from uuid import UUID
 from types import SimpleNamespace
 from sqlalchemy import text
 from sqlalchemy.orm import Session
+from . import local_provider
 from .a1_provider import configured,key_configured,_approved,execute_claimed_text
 from .processing_queue import claim_task,_lock_task
 from .run_orchestrator import reconcile_run
@@ -35,7 +36,7 @@ REQUIRED_RELATIONS=(
 
 def readiness(engine,settings):
     """Return safe, non-secret diagnostics. Does not prove remote key validity."""
-    report={"key_present":key_configured(settings),"a1_enabled":settings.ai_a1_enabled,
+    report={"provider":local_provider.selected(settings),"local_inference_configured":local_provider.enabled(settings),"key_present":key_configured(settings),"a1_enabled":settings.ai_a1_enabled,
             "transfer_switch":settings.ai_a1_data_transfer_approved,"schema_ready":False,
             "provider_verified":False}
     try:
@@ -48,7 +49,7 @@ def readiness(engine,settings):
     report["configured"]=configured(settings) and report["schema_ready"]
     return report
 
-def _candidate(db,workspace,job):
+def _candidate(db,workspace,job,settings=None):
     # The actual lease and every approval are checked again after claim and
     # immediately before the dispatch latch. This is only a readiness filter.
     row=db.execute(text("""SELECT t.*,m.model_revision_id
@@ -68,7 +69,7 @@ def _candidate(db,workspace,job):
     if not row:
         return None
     ident=SimpleNamespace(job_id=job,model_revision_id=row["model_revision_id"])
-    return row["id"] if _approved(db,dict(row),ident) is not None else None
+    return row["id"] if _approved(db,dict(row),ident,settings) is not None else None
 
 def _defer_unspent(engine,task):
     # Configuration/context races aren't provider failures. Only refund the
@@ -90,7 +91,7 @@ def process_one_text(engine,settings,workspace,job,*,client_factory=None):
     if not configured(settings):
         return "disabled"
     with Session(engine) as db:
-        ident=_candidate(db,workspace,job)
+        ident=_candidate(db,workspace,job,settings)
     if ident is None:
         return "idle"
     task=claim_task(engine,"text",workspace_id=workspace,job_id=job,task_id=ident,real_only=True,lease_seconds=300)
@@ -98,9 +99,11 @@ def process_one_text(engine,settings,workspace,job,*,client_factory=None):
         return "idle"
     from .a1_async_batch import try_submit
     from .a1_microbatch import try_group
-    outcome=try_submit(engine,settings,task,client_factory=client_factory)
-    if outcome is None:
-        outcome=try_group(engine,settings,task,client_factory=client_factory)
+    outcome=None
+    if local_provider.selected(settings)=="openai":
+        outcome=try_submit(engine,settings,task,client_factory=client_factory)
+        if outcome is None:
+            outcome=try_group(engine,settings,task,client_factory=client_factory)
     if outcome is None:
         outcome=execute_claimed_text(engine,settings,task["id"],task["lease_owner"],client_factory=client_factory)
     if outcome in ("blocked","disabled"):

@@ -234,3 +234,5 @@ SS-039: opt-in auth throttling, bounded login input, modern privacy dependency r
 SS-041: exact-commit release evidence bundle consistency checks and optional read-only environment checks, distinct private/public required gates, no approval or deployment. Added private-object disposable restore and A5 actual ledger assertions. CI pending; actual release signoff external.
 
 Gemini free-demo decision: one project, multiple credential replacements only for explicit invalid key, shared caps and ambiguous hold, synthetic fixtures only, original real OpenAI pipeline unchanged. No real-data activation or quota bypass. CI pending.
+
+Private demo no-card alternative: keep unpaid Gemini synthetic; real data optional evaluated loopback local model (Ollama) with no cloud, digest check and zero vendor-rate internal ledger; A4/A5 deterministic local modes. Read-only schema and mapping audit, no production schema changes. CI pending.

@@ -18,7 +18,7 @@ from .run_orchestrator import reconcile_run,route_fresh_batch
 from .ai_costs import amount,quantities,_exceeds
 from .ai_results import digest
 from .ai_fusion import register_fusion_config,process_one_fusion
-from . import a1_provider,a2_provider
+from . import a1_provider,a2_provider,local_provider
 
 STAGES=("text","image","gif","video")
 POOLS=("history","fresh",*STAGES,"fusion")
@@ -33,34 +33,36 @@ def _owner(db,workspace,actor):
         WHERE workspace_id=:w AND user_id=:u AND role='owner' AND status='active')"""),
         {"w":workspace,"u":actor}).scalar_one()
 
-def _model_config(db,workspace,connection,stage,model):
+def _model_config(db,workspace,connection,stage,model,settings=None):
     # Fixed table names from trusted stage, never user-controlled identifiers.
     if stage not in STAGES:
         raise ValueError("Unknown model stage")
     adapter=a1_provider if stage=="text" else a2_provider
     approvals="ai_a1_model_approvals" if stage=="text" else "ai_a2_model_approvals"
     transfers="ai_text_transfer_approvals" if stage=="text" else "ai_media_transfer_approvals"
-    row=db.execute(text(f"""SELECT g.id,g.model_id,p.id AS price_id,p.rates,a.id AS approval_id
+    provider=local_provider.selected(settings)
+    mode="internal" if provider==local_provider.PROVIDER else "online"
+    row=db.execute(text(f"""SELECT g.id,g.model_id,g.revision,p.markup_eligible,p.id AS price_id,p.rates,a.id AS approval_id
         FROM model_registry g JOIN {approvals} a ON a.model_revision_id=g.id
         JOIN ai_price_catalog p ON p.id=a.price_id AND p.model_revision_id=g.id
         JOIN {transfers} t ON t.workspace_id=:w AND t.connection_id=:c
           AND t.provider=g.provider AND t.policy_key=a.policy_key
         JOIN workspace_memberships wm ON wm.workspace_id=t.workspace_id AND wm.user_id=t.approved_by
-        WHERE g.id=:m AND g.stage=:stage AND g.enabled AND g.provider='openai'
+        WHERE g.id=:m AND g.stage=:stage AND g.enabled AND g.provider=:provider
           AND a.prompt_key=:prompt AND a.policy_key=:policy AND a.extractor_key=:extractor
-          AND p.mode='online' AND p.currency='USD' AND p.effective_at<=now() AND p.verified_at<=now()
+          AND p.mode=:mode AND p.currency='USD' AND p.effective_at<=now() AND p.verified_at<=now()
           AND NOT EXISTS(SELECT 1 FROM ai_price_catalog n WHERE n.model_revision_id=p.model_revision_id
             AND n.mode=p.mode AND n.effective_at<=now() AND n.verified_at<=now() AND n.effective_at>p.effective_at)
           AND a.approved_at<=now() AND a.expires_at>now() AND a.revoked_at IS NULL
           AND t.approved_at<=now() AND t.expires_at>now() AND t.revoked_at IS NULL
           AND wm.role='owner' AND wm.status='active'
         ORDER BY a.approved_at DESC,t.approved_at DESC LIMIT 1 FOR SHARE OF g,a,p,t,wm"""),
-        {"w":workspace,"c":connection,"m":model,"stage":stage,"prompt":adapter.PROMPT_KEY,
+        {"w":workspace,"c":connection,"m":model,"stage":stage,"provider":provider,"mode":mode,"prompt":adapter.PROMPT_KEY,
          "policy":adapter.POLICY_KEY,"extractor":adapter.EXTRACTOR_KEY}).mappings().one_or_none()
     if row is None:
         raise ValueError("Current model, price and scoped transfer approval required")
     rates=quantities(row["rates"])
-    if set(rates)!={"input_tokens","cached_input_tokens","output_tokens"} or rates["cached_input_tokens"]>rates["input_tokens"]:
+    if set(rates)!={"input_tokens","cached_input_tokens","output_tokens"} or rates["cached_input_tokens"]>rates["input_tokens"] or not local_provider.price_ok(provider,row["model_id"],row["revision"],rates,row["markup_eligible"]):
         raise ValueError("Unsupported token price contract")
     return {"stage":stage,"model":row["id"],"prompt":adapter.PROMPT_KEY,
         "policy":adapter.POLICY_KEY,"extractor":adapter.EXTRACTOR_KEY}
@@ -102,7 +104,7 @@ def start_run(engine,settings,workspace,post,actor,*,models,cap_usd,monitor=Fals
             raise ValueError("Selected authorized Page and retention approval required")
         if monitor and not _monitor_ready(db,settings,workspace,conn.id,post):
             raise ValueError("Approved webhook subscription required for monitoring")
-        configs=[_model_config(db,workspace,conn.id,stage,models[stage]) for stage in STAGES]
+        configs=[_model_config(db,workspace,conn.id,stage,models[stage],settings) for stage in STAGES]
         escalation=None
         if settings.ai_a1_escalation_enabled:
             from .a1_escalation import route_for_start
@@ -164,7 +166,7 @@ def control_real_run(engine,settings,workspace,job_id,actor,action):
                 raise ValueError("Approved configuration and budget required")
             for row in db.execute(text("""SELECT stage,model_revision_id FROM analysis_run_models
                 WHERE job_id=:j AND stage IN ('text','image','gif','video')"""),{"j":job_id}).mappings():
-                _model_config(db,workspace,job.connection_id,row["stage"],row["model_revision_id"])
+                _model_config(db,workspace,job.connection_id,row["stage"],row["model_revision_id"],settings)
             status="active"
         elif action=="pause":
             status="paused"
@@ -205,7 +207,7 @@ def _run_ready(db,settings,workspace,job_id):
         return False
     try:
         for stage,model in models.items():
-            _model_config(db,workspace,job.connection_id,stage,model)
+            _model_config(db,workspace,job.connection_id,stage,model,settings)
     except ValueError:
         return False
     budget=db.execute(text("""SELECT w.cap_usd AS wcap,w.reserved_usd+w.spent_usd AS wused,
