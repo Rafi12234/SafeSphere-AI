@@ -10,7 +10,7 @@ import re
 import httpx
 from sqlalchemy import text
 from sqlalchemy.orm import Session
-from . import local_provider
+from . import local_provider,gemini_paid_provider
 from .ai_text import TEXT_INSTRUCTION,NORMALIZER_VERSION,TextStageOutput,prepare_text_stage,validate_against_input
 from .ai_results import digest,commit_result,reuse_result,_identity
 from .ai_costs import reserve_call,mark_submitted,release_unsubmitted,mark_ambiguous,settle_usage,quantities
@@ -86,7 +86,7 @@ def key_configured(settings):
 
 def configured(settings):
     return bool(settings.ai_a1_enabled and settings.ai_a1_data_transfer_approved and
-        (local_provider.enabled(settings) if local_provider.selected(settings)==local_provider.PROVIDER else key_configured(settings)))
+        (gemini_paid_provider.enabled(settings) if local_provider.selected(settings)==gemini_paid_provider.PROVIDER else local_provider.enabled(settings) if local_provider.selected(settings)==local_provider.PROVIDER else key_configured(settings)))
 
 def _approved(db,task,identity,settings=None):
     if task["pool"]!="text":
@@ -243,6 +243,8 @@ def execute_claimed_text(engine,settings,task_id,owner,*,client_factory=None):
     try:
         if approval.provider==local_provider.PROVIDER:
             request_id,units,local_value=local_provider.run(settings,body,approval,reservation,client_factory=client_factory)
+        elif approval.provider==gemini_paid_provider.PROVIDER:
+            request_id,units,local_value=gemini_paid_provider.run(settings,body,approval,client_factory=client_factory)
         else:
             response=send_request(settings,body,reservation,client_factory=client_factory)
             request_id,units=decode_usage(response,approval)
@@ -254,7 +256,7 @@ def execute_claimed_text(engine,settings,task_id,owner,*,client_factory=None):
         mark_ambiguous(engine,workspace,reservation)
         return "ambiguous"
     try:
-        if approval.provider==local_provider.PROVIDER:
+        if approval.provider in (local_provider.PROVIDER,gemini_paid_provider.PROVIDER):
             output=validate_against_input(TextStageOutput.model_validate(local_value),prepared).model_dump(mode="json")
             escalation=None
         else:

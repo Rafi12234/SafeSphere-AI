@@ -278,3 +278,6 @@ SS-044 extension: selectable authenticated Cloudinary adapter for originals, GIF
 SS-047 CI follow-up: repeated 500K enqueue latency misses coincided with excessive PostgreSQL WAL checkpoints in the isolated fixture database. Set CI-only max_wal_size=4GB, record actual durability settings and assert durable writes. Workload, concurrency, thresholds and production settings unchanged; repeat measurement pending.
 
 Private hackathon simplification: credentials-only local profile, advanced template retained, launcher and authenticated fixed-sample Gemini UI. Real Page capture separate; no unpaid raw Page inference, Ollama or model UUIDs required for samples. CI/live setup pending.
+
+
+Hackathon real inference follow-up: optional paid Gemini A1/A2 route uses existing per-stage approval, exact model revision, reservation and result validators; local launcher starts real workers when explicitly selected. No model registry/price/transfer/budget records seeded, no live billing or quality verification. Unpaid sample mode stays isolated. CI pending; SMTP and end-to-end acceptance remain open.

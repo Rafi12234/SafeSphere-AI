@@ -31,6 +31,12 @@ def main():
     root=Path(__file__).resolve().parents[1];children=[]
     commands=[["uvicorn","app.main:app","--host","127.0.0.1","--port","8000","--no-access-log"],
         ["app.ingestion_worker"],["app.media_worker"],["app.outbox_dispatcher"]]
+    s=get_settings()
+    if s.ai_real_scheduler_enabled:
+        from .real_run import POOLS,configured
+        if not configured(s):raise SystemExit("Paid Gemini configuration incomplete: verify transfer and decoder approvals")
+        commands.extend([["app.real_scheduler","--pool",pool] for pool in POOLS])
+        commands.extend([["app.ai_incidents"],["app.a4_reports"]])
     try:
         for cmd in commands:children.append(subprocess.Popen([sys.executable,"-m",*cmd],cwd=root))
         while all(c.poll() is None for c in children):time.sleep(0.5)
