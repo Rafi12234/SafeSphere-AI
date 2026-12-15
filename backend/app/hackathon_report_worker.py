@@ -29,6 +29,8 @@ def marker(db,w,job):
 
 def status(db,w,job):
     if not marker(db,w,job):return None
+    run=db.execute(text("SELECT status FROM analysis_runs WHERE workspace_id=:w AND job_id=:j"),{"w":w,"j":job}).scalar_one_or_none()
+    if run=="stopped":return {"state":"stopped","queued":0,"ready":0,"failed":0,"skipped":0,"cases":[]}
     rows=db.execute(text("""SELECT a.event_type,a.metadata,j.status AS report_status
         FROM audit_logs a LEFT JOIN a4_report_jobs j ON j.workspace_id=a.workspace_id AND j.id::text=a.metadata->>'report_job_id'
         WHERE a.workspace_id=:w AND a.metadata->>'job_id'=:j AND a.event_type IN (:queued,:skipped,:done)
@@ -38,7 +40,7 @@ def status(db,w,job):
     ready=sum(r["report_status"]=="ready" for r in queued)
     failed=sum(r["report_status"] in ("failed","ambiguous",None) for r in queued)
     done=any(r["event_type"]==MARK+"done" for r in rows)
-    state="preparing" if not done else "rendering" if ready+failed<len(queued) else "review_ready" if ready and not failed and not skipped else "partial" if failed or skipped else "no_incident_drafts"
+    state=("awaiting_analysis" if run!="completed" else "preparing") if not done else "rendering" if ready+failed<len(queued) else "review_ready" if ready and not failed and not skipped else "partial" if failed or skipped else "no_incident_drafts"
     return {"state":state,"queued":len(queued),"ready":ready,"failed":failed,"skipped":skipped,
             "cases":[{"case_id":r["metadata"]["case_id"],"status":r["report_status"]} for r in queued[:10]]}
 

@@ -21,3 +21,19 @@ def test_sequential_pools_and_shared_hold():
     counts=cycle(None,s,cursor,page=page,worker=worker,ready=lambda e,n:False)
     assert counts["provider_hold"]==len(STAGES)
     assert order==[p for p in POOLS if p not in STAGES]
+
+
+def test_round_robin_after_a_provider_dispatch():
+    s=SimpleNamespace(gemini_paid_min_interval_seconds=6)
+    cursors={}
+    order=[]
+    def page(engine,after,limit):
+        return [("w","job2" if after else "job1")]
+    def worker(engine,settings,w,j,pool):
+        if pool in STAGES:order.append(pool)
+        return "completed"
+    def ready(engine,seconds):return not order
+    for expected in STAGES:
+        order.clear()
+        cycle(None,s,cursors,page=page,worker=worker,ready=ready)
+        assert order==[expected]

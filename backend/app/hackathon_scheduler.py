@@ -17,7 +17,9 @@ def provider_ready(engine,seconds):
 
 def cycle(engine,settings,cursors,*,page=run_page,worker=process_one,ready=provider_ready):
     counts={}
-    for pool in POOLS:
+    offset=cursors.get("_stage_offset",0)
+    stages=STAGES[offset:]+STAGES[:offset]
+    for pool in ("history","fresh",*stages,"fusion"):
         if pool in STAGES and not ready(engine,settings.gemini_paid_min_interval_seconds):
             counts["provider_hold"]=counts.get("provider_hold",0)+1
             continue
@@ -33,6 +35,8 @@ def cycle(engine,settings,cursors,*,page=run_page,worker=process_one,ready=provi
             logging.getLogger("safesphere.hackathon").error("Scoped sequential worker iteration failed")
             result="error"
         counts[result]=counts.get(result,0)+1
+        if pool in STAGES and result not in ("idle","blocked","disabled"):
+            cursors["_stage_offset"]=(STAGES.index(pool)+1)%len(STAGES)
     return counts
 
 def main():
