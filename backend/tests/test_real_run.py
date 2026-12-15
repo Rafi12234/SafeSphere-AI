@@ -181,3 +181,70 @@ def test_approved_run_history_and_fresh_lanes(monkeypatch,provider):
         assert process_round(engine,settings.model_copy(update={"ai_real_scheduler_enabled":False}),"text")== (None,{"disabled":1})
     finally:
         client.close();outsider.close()
+
+
+@pytest.mark.skipif(os.getenv("SAFESPHERE_RUN_DB_TESTS")!="1",reason="Disposable PostgreSQL required")
+def test_free_trial_uses_saved_real_versions_not_meta_or_samples(monkeypatch):
+    from app import analysis_api,gemini_free_provider
+    from test_ingestion_integration import ORIGIN
+    from uuid import UUID
+    url=urlsplit(os.environ["DATABASE_URL"])
+    assert url.hostname in ("localhost","127.0.0.1") and url.username=="safesphere_ci"
+    s=get_settings().model_copy(update={"safesphere_profile":"hackathon","ai_real_provider":"gemini_free",
+        "gemini_free_real_content_enabled":True,"gemini_demo_enabled":False,"gemini_api_key":"A"*32+","+"B"*32,
+        "gemini_model":"gemini-test","gemini_expected_model_version":"gemini-test-001",
+        "ai_real_runs_enabled":True,"ai_real_scheduler_enabled":True,"ai_public_launch_enabled":True,
+        "comment_ingestion_enabled":True,"meta_gateway_enabled":True,"outbox_dispatch_enabled":True,
+        "ai_a1_enabled":True,"ai_a1_data_transfer_approved":True,"ai_a2_enabled":True,"ai_a2_data_transfer_approved":True,
+        "ai_a2_decoder_isolation_approved":True,"media_storage_enabled":True,"media_storage_provider":"s3",
+        "media_s3_bucket":"fixture-media","media_s3_access_key":"fixture","media_s3_secret_key":"fixture",
+        "facebook_token_encryption_key":Fernet.generate_key().decode()})
+    assert gemini_free_provider.enabled(s) and real_run.configured(s)
+    monkeypatch.setattr(analysis_api,"get_settings",lambda:s)
+    client,w=account();outsider,ow=account()
+    c,p=fixture_page(w,s);engine=get_engine()
+    try:
+        with Session(engine) as db:
+            db.get(SocialConnection,c).retention_days=7
+            scope=SimpleNamespace(workspace_id=w,connection_id=c,post_id=p)
+            persist_page(db,scope,[{"id":"stored-comment","message":"Rude words","author_name":"Fixture Author"},
+                {"id":"withheld-comment","message":"Contact user@example.com","author_name":"Another Author"}],datetime.now(timezone.utc))
+            db.commit()
+        endpoint=f"/analysis/posts/{p}/start";headers={"Origin":ORIGIN}
+        assert client.get(f"/analysis/posts/{p}/readiness").json()["free_trial"]
+        assert client.post(endpoint,json={"cap_usd":"0"},headers=headers).status_code==409
+        payload={"cap_usd":"0","free_content_confirmed":True}
+        assert outsider.post(endpoint,json=payload,headers=headers).status_code==404
+        started=client.post(endpoint,json=payload,headers=headers)
+        assert started.status_code==202,started.text
+        j=UUID(started.json()["job_id"])
+        with Session(engine) as db:
+            persist_page(db,scope,[{"id":"new-unreviewed","message":"Unreviewed comment"}],datetime.now(timezone.utc));db.commit()
+        def no_fetch(*args,**kwargs):raise AssertionError("Unexpected Meta refetch")
+        monkeypatch.setattr(ingestion_worker,"fetch_comment_batch",no_fetch)
+        assert real_run.process_one(engine,s,w,j,"history")=="fetched"
+        calls=[]
+        def handler(req):
+            payload=json.loads(req.content)
+            data=json.loads(payload["contents"][0]["parts"][0]["text"])
+            assert data["text"]=="Rude words" and data["post_caption"]=="" and data["parent_text"]==""
+            assert "Fixture Author" not in req.content.decode() and "stored-comment" not in req.content.decode()
+            assert req.headers["x-goog-api-key"]=="A"*32
+            calls.append(data)
+            value=result(SimpleNamespace(comment_id=data["comment_id"],content_version=data["content_version"]))
+            return httpx.Response(200,json={"modelVersion":"gemini-test-001","responseId":str(uuid4()),
+                "usageMetadata":{"promptTokenCount":100,"candidatesTokenCount":20,"totalTokenCount":120},
+                "candidates":[{"finishReason":"STOP","content":{"parts":[{"text":json.dumps(value)}]}}]})
+        factory=lambda:httpx.Client(transport=httpx.MockTransport(handler))
+        outcomes=[real_run.process_one(engine,s,w,j,"text",client_factory=factory) for _ in range(2)]
+        assert sorted(outcomes)==["completed","unavailable"]
+        assert len(calls)==1
+        with Session(engine) as db:
+            assert db.execute(text("SELECT count(*) FROM gemini_free_run_inputs WHERE job_id=:j"),{"j":j}).scalar_one()==2
+            assert db.execute(text("SELECT count(*) FROM analysis_run_current WHERE job_id=:j"),{"j":j}).scalar_one()==2
+            receipt=db.execute(text("""SELECT e.provider,e.total_usd FROM ai_cost_events e JOIN ai_cost_reservations r ON r.id=e.reservation_id
+                WHERE r.job_id=:j"""),{"j":j}).one()
+            assert receipt.provider=="gemini_free" and receipt.total_usd==0
+            assert db.execute(text("SELECT status FROM analysis_runs WHERE job_id=:j"),{"j":j}).scalar_one()=="completed"
+    finally:
+        client.close();outsider.close()

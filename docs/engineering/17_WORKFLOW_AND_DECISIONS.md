@@ -244,3 +244,12 @@ Storage decision: preserve S3 default, optional authenticated Cloudinary REST ba
 Scale CI configuration decision: isolated PostgreSQL max_wal_size=4GB to reduce fixture-induced checkpoint contention, verify actual setting and retain fsync, synchronous_commit and full_page_writes; no relaxation of performance gates. Report environment with measurements; production performance not inferred.
 
 Owner requested minimal local setup. Default template is local credentials profile; advanced configuration separate. Real retrieval and synthetic live Gemini demonstration distinct. No automatic approvals or DB migration. CI pending.
+
+
+2026-12-15 — Private hackathon: add explicitly billing-confirmed Gemini adapter to existing A1/A2 pipeline. Preserve model/transfer/budget approvals, no data on unpaid path, no automatic retries, no production activation. CI and live verification pending.
+
+2026-12-15 — Owner requests personal-email trial simulation. Local-only Gmail SMTP with explicit exact-version/recipient/send approval and no automatic retry. Manual official export retained. No real credentials or mail sent in tests.
+
+2026-12-15 — Hackathon serial scheduling and automatic incident drafts: preserve free diagnostic key list; separate billed credential, one local scheduler, DB-backed pacing/ambiguous hold, case drafts only after terminal marked runs. Human approval and separate exact PDF send confirmation unchanged. No automatic official submission or unverified identity claims. CI/live pending.
+
+2026-12-15 — Free real-content trial requested. Owner must review actual stored controlled content; raw identifiers remain local, no re-fetch/monitor, media hashes fenced, no quota bypass. Separate local consent and model registry entries, advanced approval contracts retained. CI/live pending.

@@ -3,7 +3,7 @@ import { useEffect, useState } from "react";
 import { apiClient } from "@/lib/api/client";
 import { Button } from "@/components/ui/button";
 import { Card,CardContent,CardHeader,CardTitle,CardDescription } from "@/components/ui/card";
-type Status={enabled:boolean;model:string};
+type Status={enabled:boolean;model:string;paid_route_selected?:boolean};
 type Stage="text"|"image"|"gif"|"video"|"report"|"copilot";
 type Result={stage:Stage;model_version:string;outcome:string;result:unknown;usage:Record<string,number>};
 export function GeminiHackathonDemo(){
@@ -14,7 +14,7 @@ export function GeminiHackathonDemo(){
   const [result,setResult]=useState<Result|null>(null);
   const [error,setError]=useState("");
   useEffect(()=>{let active=true;apiClient<Status>("/hackathon/status").then(s=>{if(active)setStatus(s)}).catch(()=>{});return()=>{active=false}},[]);
-  if(!status)return null;
+  if(!status||status.paid_route_selected)return null;
   async function run(){
     setBusy(true);setError("");setResult(null);
     try{setResult(await apiClient<Result>("/hackathon/gemini",{method:"POST",body:JSON.stringify({stage,confirm_unbilled_project:confirm})}));}

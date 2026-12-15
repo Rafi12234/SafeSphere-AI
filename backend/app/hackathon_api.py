@@ -18,9 +18,9 @@ def status(request:Request,db:Session=Depends(get_db)):
     s=get_settings()
     if s.safesphere_profile!="hackathon":raise HTTPException(404,"Local hackathon profile unavailable")
     _workspace_context(request,db,manage=True)
-    try:ready=bool(g.keys(s))
+    try:ready=s.gemini_demo_enabled and bool(g.keys(s))
     except g.Blocked:ready=False
-    return {"enabled":ready,"synthetic_only":True,"model":s.gemini_model,"real_analysis_available":False}
+    return {"enabled":ready,"synthetic_only":True,"model":s.gemini_model,"real_analysis_available":False,"paid_route_selected":s.ai_real_provider in ("gemini_paid","gemini_free")}
 
 @router.post("/gemini")
 def gemini(payload:DemoRequest,request:Request,db:Session=Depends(get_db)):

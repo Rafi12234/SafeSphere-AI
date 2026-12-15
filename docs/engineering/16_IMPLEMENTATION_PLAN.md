@@ -278,3 +278,15 @@ SS-044 extension: selectable authenticated Cloudinary adapter for originals, GIF
 SS-047 CI follow-up: repeated 500K enqueue latency misses coincided with excessive PostgreSQL WAL checkpoints in the isolated fixture database. Set CI-only max_wal_size=4GB, record actual durability settings and assert durable writes. Workload, concurrency, thresholds and production settings unchanged; repeat measurement pending.
 
 Private hackathon simplification: credentials-only local profile, advanced template retained, launcher and authenticated fixed-sample Gemini UI. Real Page capture separate; no unpaid raw Page inference, Ollama or model UUIDs required for samples. CI/live setup pending.
+
+
+Hackathon real inference follow-up: optional paid Gemini A1/A2 route uses existing per-stage approval, exact model revision, reservation and result validators; local launcher starts real workers when explicitly selected. No model registry/price/transfer/budget records seeded, no live billing or quality verification. Unpaid sample mode stays isolated. CI pending; SMTP and end-to-end acceptance remain open.
+
+
+Private trial email: explicit report reject outcome, existing exact report/package approval plus separate send consent, fixed configured personal Gmail recipient, TLS SMTP and durable no-resend audit latch. No official submission, no inbox-delivery claim. Mock tests added; live credentials and end-to-end verification pending.
+
+
+Hackathon follow-up: one local scheduler cycles history, text/image/GIF/video/fusion with shared paid-dispatch pacing and unresolved-receipt hold; independent advanced workers unchanged. Separate paid key from free diagnostic list. New local draft worker consumes only explicitly marked completed runs after A3 projection drains; bounded incident-group PDFs, up to 10 evidence items per report, no fabricated approval; expired/stale evidence marked skipped. No finding means no incident complaint PDF. Whole-post consolidated PDF and live credentials remain pending. CI pending.
+
+
+Local free real-content trial added separately from paid and sample modes: exact stored snapshot, explicit owner content review, metadata minimization and conservative project-wide scheduling; real Gemini responses validated into existing A1/A2/A3/A4 pipeline. CI/live pending. No production model evaluation claims, no quota hopping, no official delivery.

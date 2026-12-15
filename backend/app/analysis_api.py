@@ -7,7 +7,7 @@ from sqlalchemy import text
 from sqlalchemy.orm import Session
 from .db import get_db,get_engine
 from .config import get_settings
-from .facebook import _workspace_context
+from .facebook import _workspace_context,_require_origin
 from .ingestion import _authorized_posts
 from . import real_run
 from .ai_results import current_results
@@ -38,6 +38,7 @@ def launch_ready(db,settings,workspace,connection,actor):
 
 class StartInput(BaseModel):
     model_config=ConfigDict(extra="forbid",strict=True)
+    free_content_confirmed:bool=False
     cap_usd:str=Field(min_length=1,max_length=25,pattern=r"^[0-9]+(?:\.[0-9]{1,12})?$")
     monitor:bool=False
 
@@ -50,10 +51,11 @@ def readiness(post_id:UUID,request:Request,db:SessionDep):
     actor,w=_workspace_context(request,db)
     conn,posts=_authorized_posts(db,w,[post_id])
     settings=get_settings()
-    ready=launch_ready(db,settings,w,conn,actor)
+    free=settings.ai_real_provider=="gemini_free"
+    ready=(real_run.configured(settings) and bool(conn.retention_days) and real_run._owner(db,w,actor)) if free else launch_ready(db,settings,w,conn,actor)
     can_manage=real_run._owner(db,w,actor)
-    monitor=ready and real_run._monitor_ready(db,settings,w,conn.id,post_id)
-    return {"ready":ready,"can_manage":can_manage,"monitor_available":monitor,
+    monitor=not free and ready and real_run._monitor_ready(db,settings,w,conn.id,post_id)
+    return {"ready":ready,"can_manage":can_manage,"monitor_available":monitor,"free_trial":free,
         "message":None if ready else "Real analysis requires approved server configuration and workspace budget."}
 
 @router.post("/posts/{post_id}/start",status_code=202)
@@ -63,13 +65,15 @@ def start(post_id:UUID,payload:StartInput,request:Request,db:SessionDep):
     settings=get_settings()
     if not real_run._owner(db,w,actor):
         raise HTTPException(403,"Workspace owner required")
-    if not launch_ready(db,settings,w,conn,actor):
+    free=settings.ai_real_provider=="gemini_free"
+    if free:_require_origin(request,settings)
+    if not (real_run.configured(settings) and bool(conn.retention_days) if free else launch_ready(db,settings,w,conn,actor)):
         raise HTTPException(409,"Real analysis prerequisites are not approved")
     models=default_models(settings)
     # Release read locks before the independent write transaction.
     db.rollback()
     try:
-        job=real_run.start_run(get_engine(),settings,w,post_id,actor,models=models,cap_usd=payload.cap_usd,monitor=payload.monitor)
+        job=real_run.start_run(get_engine(),settings,w,post_id,actor,models=models,cap_usd=payload.cap_usd,monitor=payload.monitor,free_content_confirmed=payload.free_content_confirmed)
     except ValueError as exc:
         raise HTTPException(409,str(exc)) from None
     return {"job_id":str(job),"status":"queued"}
@@ -107,8 +111,19 @@ def run_status(job_id:UUID,request:Request,db:SessionDep):
     # post_progress is intentionally latest-run only. Never mislabel a prior run.
     if not progress or progress["job_id"]!=str(job_id):
         progress=None
-    return {"job_id":str(job_id),"status":run["status"],"progress":progress,
-        "budget":{k:str(v) for k,v in budget.items()} if budget else None,"can_manage":real_run._owner(db,w,actor)}
+    from .hackathon_report_worker import status as report_status
+    draft_reports=report_status(db,w,job_id) if get_settings().safesphere_profile=="hackathon" else None
+    free_trial=bool(db.execute(text("SELECT EXISTS(SELECT 1 FROM gemini_free_run_consents WHERE job_id=:j)"),{"j":job_id}).scalar_one())
+    free_hold=None
+    if free_trial and run["status"]=="active":
+        from .hackathon_scheduler import free_quota_ready
+        if not free_quota_ready(get_engine(),get_settings()):free_hold="Local daily free-call limit reached"
+        elif db.execute(text("""SELECT EXISTS(SELECT 1 FROM ai_cost_reservations r JOIN ai_price_catalog p ON p.id=r.price_id
+            JOIN model_registry m ON m.id=p.model_revision_id WHERE m.provider=\'gemini_free\' AND r.status=\'ambiguous\')""")).scalar_one():
+            free_hold="Gemini rejected or did not confirm a request; inspect provider quota and reconcile before resuming"
+    return {"job_id":str(job_id),"status":run["status"],"progress":progress,"free_trial":free_trial,"free_hold":free_hold,
+        "budget":{k:str(v) for k,v in budget.items()} if budget else None,"can_manage":real_run._owner(db,w,actor),
+        "draft_reports":draft_reports}
 
 @router.get("/runs/{job_id}/comments/{comment_id}")
 def comment_results(job_id:UUID,comment_id:UUID,request:Request,db:SessionDep):

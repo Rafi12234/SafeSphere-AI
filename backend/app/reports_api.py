@@ -97,7 +97,7 @@ class ReportReview(BaseModel):
     expected_sha256:str=Field(pattern=r"^[0-9a-f]{64}$")
     expected_manifest_hash:str=Field(pattern=r"^[0-9a-f]{64}$")
     expected_case_revision:int=Field(gt=0,strict=True)
-    decision:Literal["reviewed","needs_changes"]
+    decision:Literal["reviewed","needs_changes","rejected"]
     reason:str=Field(min_length=1,max_length=1000)
 
 @router.post("/{case_id}/reports/{report_id}/review")

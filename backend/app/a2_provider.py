@@ -13,7 +13,7 @@ import re
 from types import SimpleNamespace
 from sqlalchemy import text
 from sqlalchemy.orm import Session
-from . import local_provider
+from . import local_provider,gemini_paid_provider,gemini_free_provider
 from .a1_provider import (key_configured,strict_schema,POLICY_TEXT,send_request,
     decode_usage,structured_output)
 from .ai_media_contract import MediaStageOutput,prepare_media_stage,validate_media_output
@@ -56,12 +56,15 @@ class ApprovedMediaConfig:
 
 def configured(settings):
     return bool(settings.ai_a2_enabled and settings.ai_a2_data_transfer_approved
-        and settings.ai_a2_decoder_isolation_approved and (local_provider.enabled(settings) if local_provider.selected(settings)==local_provider.PROVIDER else key_configured(settings)) and storage_configured(settings))
+        and settings.ai_a2_decoder_isolation_approved and (gemini_free_provider.enabled(settings) if local_provider.selected(settings)==gemini_free_provider.PROVIDER else gemini_paid_provider.enabled(settings) if local_provider.selected(settings)==gemini_paid_provider.PROVIDER else local_provider.enabled(settings) if local_provider.selected(settings)==local_provider.PROVIDER else key_configured(settings)) and storage_configured(settings))
 
 def _approved(db,task,identity,settings=None):
     if task["pool"] not in STAGES:
         return None
     provider=local_provider.selected(settings)
+    if provider==gemini_free_provider.PROVIDER:
+        row=gemini_free_provider.approval(db,task,identity,settings)
+        return ApprovedMediaConfig(row["model_id"],row["price_id"],131072,2048,4096,identity.job_id,identity.job_id,provider,row["revision"]) if row else None
     mode="internal" if provider==local_provider.PROVIDER else "online"
     row=db.execute(text("""SELECT g.model_id,g.revision,p.markup_eligible,p.id AS price_id,p.rates,a.max_input_tokens,a.max_output_tokens,
         a.max_image_tokens_per_frame,a.id AS approval_id,t.id AS transfer_id
@@ -175,6 +178,9 @@ def execute_claimed_media(engine,settings,task_id,owner,*,client_factory=None,st
         workspace=task["workspace_id"] if task else None
     if approval is None:
         return "blocked"
+    if approval.provider==gemini_free_provider.PROVIDER and not gemini_free_provider.eligible(engine,identity,prepared.context.text,prepared.source.sha):
+        settle_task(engine,task_id,owner,success=False,retryable=False)
+        return "unavailable"
     if reuse_result(engine,identity,owner):
         return "reused"
     try:
@@ -192,6 +198,10 @@ def execute_claimed_media(engine,settings,task_id,owner,*,client_factory=None,st
     try:
         if approval.provider==local_provider.PROVIDER:
             request_id,units,local_value=local_provider.run(settings,body,approval,rid,client_factory=client_factory)
+        elif approval.provider==gemini_free_provider.PROVIDER:
+            request_id,units,local_value=gemini_free_provider.run(settings,body,approval,client_factory=client_factory)
+        elif approval.provider==gemini_paid_provider.PROVIDER:
+            request_id,units,local_value=gemini_paid_provider.run(settings,body,approval,client_factory=client_factory)
         else:
             response=send_request(settings,body,rid,client_factory=client_factory)
             request_id,units=decode_usage(response,approval)
@@ -203,7 +213,7 @@ def execute_claimed_media(engine,settings,task_id,owner,*,client_factory=None,st
         return "ambiguous"
     try:
         output=(validate_media_output(MediaStageOutput.model_validate(local_value),prepared).model_dump(mode="json")
-            if approval.provider==local_provider.PROVIDER else decode_output(response,identity,prepared))
+            if approval.provider in (local_provider.PROVIDER,gemini_paid_provider.PROVIDER,gemini_free_provider.PROVIDER) else decode_output(response,identity,prepared))
         if commit_result(engine,identity,owner,output,cost_event_id=event,media_prepared=prepared):
             return "completed"
         return "stale"

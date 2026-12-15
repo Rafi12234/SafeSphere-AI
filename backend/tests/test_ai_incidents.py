@@ -123,6 +123,39 @@ def exercise_cases_and_reports(monkeypatch,tmp_path,real_storage=False):
         detail=client.get(f"/incidents/{g}").json()
         assert len(detail["evidence"])==2 and {e["post_id"] for e in detail["evidence"]}=={str(p),str(p2)}
         assert all(e["status"]=="current" for e in detail["evidence"])
+        # Local hackathon auto-drafts: opt in only the first completed run;
+        # the other post has the same author group but must not enter its PDF.
+        from app import hackathon_report_worker
+        from app.models import AuditLog
+        local_settings=settings.model_copy(update={"safesphere_profile":"hackathon","ai_real_provider":"gemini_paid","gemini_paid_project_confirmed":True})
+        with Session(engine) as db:
+            owner=db.execute(text("SELECT user_id FROM workspace_memberships WHERE workspace_id=:w AND role='owner'"),{"w":w}).scalar_one()
+            run=db.execute(text("SELECT job_id,status FROM analysis_runs WHERE workspace_id=:w AND post_id=:p"),{"w":w,"p":p}).mappings().one()
+            assert run["status"]=="completed"
+            run_id=run["job_id"]
+            db.execute(text("UPDATE comment_ingestion_jobs SET created_by=:u WHERE id=:j"),{"u":owner,"j":run_id})
+            db.add(AuditLog(workspace_id=w,actor_user_id=owner,event_type="analysis.run_created",object_type="social_post",object_id=p,
+                metadata_json={"job_id":str(run_id),"hackathon_auto_report":True}))
+            db.commit()
+        assert [hackathon_report_worker.process_one(engine,local_settings,workspace=w) for _ in range(3)]==["queued"]*3
+        assert hackathon_report_worker.process_one(engine,local_settings,workspace=w)=="done"
+        assert hackathon_report_worker.process_one(engine,local_settings,workspace=w)=="idle"
+        with Session(engine) as db:
+            auto=hackathon_report_worker.status(db,w,run_id)
+            assert auto["queued"]==3 and auto["state"]=="rendering" and auto["skipped"]==0
+            auto_jobs=db.execute(text("""SELECT id,case_id,input_manifest FROM a4_report_jobs WHERE workspace_id=:w
+                AND case_id IN (SELECT (metadata->>'case_id')::uuid FROM audit_logs WHERE workspace_id=:w
+                    AND event_type='analysis.hackathon_drafts_queued' AND metadata->>'job_id'=:j)"""),{"w":w,"j":str(run_id)}).mappings().all()
+            assert len(auto_jobs)==3
+            for auto_job in auto_jobs:
+                assert len(auto_job["input_manifest"]["evidence"])==1
+                assert auto_job["input_manifest"]["evidence"][0]["manifest"]["post_id"]==str(p)
+                assert auto_job["input_manifest"]["evidence"][0]["manifest"]["author_display_name"]=="Same name"
+            auto_job=auto_jobs[0]
+        assert a4_reports.process_one(engine,local_settings,w,auto_job["id"],storage_factory=lambda _:store)=="ready"
+        auto_versions=client.get("/evidence-cases/"+str(auto_job["case_id"])+"/reports").json()["versions"]
+        assert auto_versions[0]["status"]=="pending_review"
+        # Existing manual case review remains unchanged.
         body={"expected_version":group["review_version"],"state":"under_review","reason":"Inspect exact fixture evidence"}
         reviewed=client.post(f"/incidents/{g}/review",json=body,headers={"Origin":ORIGIN})
         assert reviewed.status_code==200,reviewed.text
@@ -257,6 +290,40 @@ def exercise_cases_and_reports(monkeypatch,tmp_path,real_storage=False):
         revoke={k:v for k,v in export.items() if k!="request_id"}
         assert client.post(pp+"/revoke",json=revoke,headers={"Origin":ORIGIN}).status_code==200
         assert client.post(pp+"/export",json=export,headers={"Origin":ORIGIN}).status_code==409
+        # Full trial email route: exact recipient, password approval, explicit
+        # consent, scoped PDF bytes and durable no-resend latch. No real email.
+        from app import trial_mail
+        trial_settings=settings.model_copy(update={"safesphere_profile":"hackathon","smtp_email":"sender@gmail.com",
+            "smtp_app_password":"abcdefghijklmnop","cybercrime_email":"trial@gmail.com"})
+        monkeypatch.setattr(delivery_api,"get_settings",lambda:trial_settings)
+        sent=[]
+        def fake_send(s,msg):
+            assert msg["To"]=="trial@gmail.com"
+            sent.append(next(msg.iter_attachments()).get_payload(decode=True))
+        monkeypatch.setattr(trial_mail,"send",fake_send)
+        trial_pack={**pack,"request_id":str(uuid4()),"recipient":"trial@gmail.com"}
+        trial_prepared=client.post(packages,json=trial_pack,headers={"Origin":ORIGIN})
+        assert trial_prepared.status_code==200,trial_prepared.text
+        tp=packages+"/"+trial_prepared.json()["id"]
+        listing=client.get(packages).json()
+        assert listing["trial_email_recipient"]=="trial@gmail.com"
+        trial=next(x for x in listing["items"] if x["id"]==trial_prepared.json()["id"])
+        payload={"expected_package_hash":trial["package_hash"],"approval_id":str(uuid4()),"expected_recipient":"trial@gmail.com","consent":True}
+        assert client.post(tp+"/send-trial-email",json=payload,headers={"Origin":ORIGIN}).status_code==404
+        assert not sent
+        trial_approval=client.post(tp+"/approve",json={**appro,"expected_package_hash":trial["package_hash"]},headers={"Origin":ORIGIN})
+        assert trial_approval.status_code==200,trial_approval.text
+        payload["approval_id"]=trial_approval.json()["approval_id"]
+        assert client.post(tp+"/send-trial-email",json={**payload,"consent":False},headers={"Origin":ORIGIN}).status_code==422
+        assert client.post(tp+"/send-trial-email",json={**payload,"expected_recipient":"other@gmail.com"},headers={"Origin":ORIGIN}).status_code==409
+        assert other.post(tp+"/send-trial-email",json=payload,headers={"Origin":ORIGIN}).status_code==404
+        assert not sent
+        delivered=client.post(tp+"/send-trial-email",json=payload,headers={"Origin":ORIGIN})
+        assert delivered.status_code==200,delivered.text
+        assert delivered.json()=={"status":"accepted","official_delivery":False}
+        assert client.post(tp+"/send-trial-email",json=payload,headers={"Origin":ORIGIN}).json()==delivered.json()
+        assert len(sent)==1 and sha256(sent[0]).hexdigest()==third["document_sha256"]
+        monkeypatch.setattr(delivery_api,"get_settings",lambda:settings)
         # Duplicate queue delivery is idempotent; source edit invalidates the current evidence.
         comment=UUID(detail["evidence"][0]["comment_id"])
         with Session(engine) as db:
