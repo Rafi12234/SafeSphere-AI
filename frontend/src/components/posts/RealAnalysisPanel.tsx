@@ -7,7 +7,7 @@ import { type AnalysisProgress } from "./preparationAction";
 import { canLaunch,resultStatus } from "./realAnalysisState";
 
 type Ready={free_trial?:boolean;ready:boolean;can_manage:boolean;monitor_available:boolean;message:string|null};
-type Run={status:string;can_manage:boolean;draft_reports?:{state:string;queued:number;ready:number;failed:number;skipped:number;cases:{case_id:string;status:string}[]}|null;budget:{cap_usd:string;reserved_usd:string;spent_usd:string}|null};
+type Run={free_trial?:boolean;free_hold?:string|null;status:string;can_manage:boolean;draft_reports?:{state:string;queued:number;ready:number;failed:number;skipped:number;cases:{case_id:string;status:string}[]}|null;budget:{cap_usd:string;reserved_usd:string;spent_usd:string}|null};
 type Assessment={stage:string;outcome:string;reused:boolean;payload:{
   primary_label:string;labels:string[];severity:string;explanation:string;coverage:string;requires_review:boolean;
   escalation?:{status:string;primary:{primary_label:string;severity:string;explanation:string};stronger?:{primary_label:string;severity:string;explanation:string}};
@@ -32,6 +32,8 @@ export function RealAnalysisPanel({postId,run,preparing}:{postId:string;run?:Ana
   const launch=useMutation({mutationFn:()=>apiClient("/analysis/posts/"+postId+"/start",{method:"POST",body:JSON.stringify({cap_usd:free?"0":cap,monitor:!free&&monitor&&!!ready.data?.monitor_available,free_content_confirmed:free&&confirmed})}),onSuccess:invalidate});
   const control=useMutation({mutationFn:(action:"pause"|"resume"|"stop")=>apiClient("/analysis/runs/"+run?.job_id+"/control",{method:"POST",body:JSON.stringify({action})}),onSuccess:()=>{setStop(false);invalidate();}});
   return <section className="space-y-2 border-t pt-2" aria-label="Real analysis">
+    {info.data?.free_trial&&<p className="text-xs">Scope: saved reviewed comment versions; no new Facebook fetch.</p>}
+    {info.data?.free_hold&&<p role="alert" className="text-xs text-destructive">{info.data.free_hold}</p>}
     {run && info.data?.budget && <p className="text-xs">Run spend: ${info.data.budget.spent_usd} · Reserved: ${info.data.budget.reserved_usd} · Cap: ${info.data.budget.cap_usd} USD</p>}
     {active && info.data?.can_manage && <div className="flex flex-wrap gap-2">
       <Button size="sm" variant="outline" disabled={control.isPending||(!run?.budget_approved&&run?.status==="paused")} onClick={()=>control.mutate(run?.status==="paused"?"resume":"pause")}>{run?.status==="paused"?"Resume":"Pause"}</Button>

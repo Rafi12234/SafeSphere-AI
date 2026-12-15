@@ -168,6 +168,12 @@ def run(s,body,approval,*,client_factory=None):
            "output_tokens":usage["output_tokens"]+usage["reasoning_tokens"]}
     if units["input_tokens"]+units["cached_input_tokens"]>approval.max_input_tokens or units["output_tokens"]>approval.max_output_tokens:
         raise ValueError("Usage exceeds local bound")
-    try:value=restore(value)
+    try:
+        value=restore(value)
+        # Do not accept a complete verdict when withheld context was needed.
+        if value.get("context_required") and (value.get("coverage")!="partial" or value.get("requires_review") is not True):
+            value=None
+        if isinstance(projected["input"][1]["content"],list) and (value is not None and (value.get("coverage")!="partial" or value.get("requires_review") is not True)):
+            value=None
     except (ValueError,TypeError,KeyError,AttributeError):value=None
     return ident,units,value

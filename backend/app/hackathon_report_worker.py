@@ -90,6 +90,7 @@ def process_one(engine,s,*,workspace=None):
         outcomes=dict(db.execute(text("SELECT outcome,total FROM analysis_run_statistics WHERE job_id=:j"),params).all())
         coverage=db.execute(text("SELECT coverage FROM comment_ingestion_jobs WHERE id=:j"),params).scalar_one()
         note=("Automatically prepared from the completed local analysis run; no human review yet. "
+              +("Scope: previously saved, owner-reviewed versions only; not a fresh Facebook-wide retrieval. " if s.ai_real_provider=="gemini_free" else "")
               +"Run coverage: "+str(coverage or "unknown")+". Outcomes: "
               +", ".join(f"{k}={v}" for k,v in sorted(outcomes.items()))
               +". This draft covers only the listed current incident evidence, not every comment on the post.")

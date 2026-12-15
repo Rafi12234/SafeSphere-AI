@@ -36,3 +36,21 @@ def test_free_profile_and_real_comment_projection():
     assert len(calls)==2
     data["text"]="Contact user@example.com";body["input"][1]["content"]=json.dumps(data)
     with pytest.raises(ValueError):g.project_content(body)
+
+
+@pytest.mark.parametrize("stage",["image","gif","video"])
+def test_real_media_projection_preserves_only_frame_payload(stage):
+    ident=str(uuid4())
+    original={"comment_id":ident,"content_version":5,"stage":stage,"context":{"text":"Rude language",
+        "post_caption":"Hidden caption","parent_text":"Hidden parent"},"manifest":{"frames":[{"index":0,"timestamp_ms":0}],
+        "ocr":[{"text":"Hidden OCR"}],"transcript":[{"text":"Hidden transcript"}]},"partial_input":False}
+    body={"model":"gemini-test","input":[{"role":"system","content":"Classify"},
+        {"role":"user","content":[{"type":"input_text","text":json.dumps(original)},
+            {"type":"input_text","text":"Frame index 0"},{"type":"input_image","image_url":"data:image/jpeg;base64,YWJj"}]}]}
+    projected,restore=g.project_content(body)
+    data=json.loads(projected["input"][1]["content"][0]["text"])
+    assert data["comment_id"]!=ident and data["partial_input"] is True
+    assert data["context"]["text"]=="Rude language" and data["context"]["post_caption"]==""
+    assert "ocr" not in data["manifest"] and "transcript" not in data["manifest"]
+    assert projected["input"][1]["content"][2]["image_url"]=="data:image/jpeg;base64,YWJj"
+    assert restore(data)["comment_id"]==ident and original["content_version"]==5
