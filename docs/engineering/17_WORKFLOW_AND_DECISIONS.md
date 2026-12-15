@@ -242,3 +242,5 @@ Local provider CI correction: new forward 0037 approval allowlist migration and 
 Storage decision: preserve S3 default, optional authenticated Cloudinary REST backend with account-fingerprinted keys and full SHA verification; no implicit object migration or public delivery, operator-reviewed deletion. CI pending.
 
 Scale CI configuration decision: isolated PostgreSQL max_wal_size=4GB to reduce fixture-induced checkpoint contention, verify actual setting and retain fsync, synchronous_commit and full_page_writes; no relaxation of performance gates. Report environment with measurements; production performance not inferred.
+
+Owner requested minimal local setup. Default template is local credentials profile; advanced configuration separate. Real retrieval and synthetic live Gemini demonstration distinct. No automatic approvals or DB migration. CI pending.

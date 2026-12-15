@@ -17,6 +17,7 @@ import {
   TableCell,
 } from "@/components/ui/table";
 import { useScans } from "@/lib/api/queries";
+import { GeminiHackathonDemo } from "@/components/dashboard/GeminiHackathonDemo";
 
 export default function ScansHistoryPage() {
   const router = useRouter();
@@ -39,6 +40,8 @@ export default function ScansHistoryPage() {
             </Button>
           </Link>
         </div>
+
+        <GeminiHackathonDemo />
 
         <Card className="border bg-card shadow-xs overflow-hidden">
           <Table>

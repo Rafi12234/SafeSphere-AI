@@ -276,3 +276,5 @@ CI correction: 0037 explicitly allows reviewed ollama_local text/media approvals
 SS-044 extension: selectable authenticated Cloudinary adapter for originals, GIF/video and PDF, scoped provider-specific keys, byte integrity and existing private endpoints. Mock tests plus existing S3 integration; live account and erasure review pending. CI pending.
 
 SS-047 CI follow-up: repeated 500K enqueue latency misses coincided with excessive PostgreSQL WAL checkpoints in the isolated fixture database. Set CI-only max_wal_size=4GB, record actual durability settings and assert durable writes. Workload, concurrency, thresholds and production settings unchanged; repeat measurement pending.
+
+Private hackathon simplification: credentials-only local profile, advanced template retained, launcher and authenticated fixed-sample Gemini UI. Real Page capture separate; no unpaid raw Page inference, Ollama or model UUIDs required for samples. CI/live setup pending.
