@@ -98,7 +98,7 @@ def _capture(db,w,c,group,choice,days,now):
         raise ValueError("Evidence snapshot exceeds bound")
     return member,manifest,media,expiry
 
-def create_case(db,w,c,actor,request):
+def create_case(db,w,c,actor,request,*,unreviewed_draft=False,commit=True):
     conn=lock_scope(db,w,c)
     req_hash=digest(request)
     previous=db.execute(text("""SELECT id,request_hash FROM evidence_cases WHERE workspace_id=:w AND connection_id=:c AND request_id=:req"""),
@@ -109,7 +109,11 @@ def create_case(db,w,c,actor,request):
     g=request["group_id"]
     group=db.execute(text("""SELECT review_version,review_state FROM ai_incident_groups WHERE id=:g AND workspace_id=:w AND connection_id=:c FOR SHARE"""),
         {"g":g,"w":w,"c":c}).mappings().one_or_none()
-    if not group or group["review_version"]!=request["expected_version"] or group["review_state"] not in ("under_review","confirmed","needs_context","reopened"):
+    states=("under_review","confirmed","needs_context","reopened")
+    if unreviewed_draft:
+        # Internal local worker only; never record or imply a human review.
+        states+=("candidate","triage")
+    if not group or group["review_version"]!=request["expected_version"] or group["review_state"] not in states:
         raise ValueError("Review the current incident before opening a case")
     choices=request["items"]
     if not 1<=len(choices)<=25 or len({x["comment_id"] for x in choices})!=len(choices):
@@ -129,8 +133,8 @@ def create_case(db,w,c,actor,request):
             "key":media["storage_key"] if media else None,"hash":digest(manifest),"now":now,"expiry":expiry,
             "manifest":json.dumps(manifest,ensure_ascii=False),"actor":actor}).scalar_one()
         audit(db,w,actor,"captured",case,item_id=str(ident),manifest_hash=digest(manifest))
-    audit(db,w,actor,"case_opened",case,count=len(captures))
-    db.commit()
+    audit(db,w,actor,"case_opened",case,count=len(captures),unreviewed_draft=unreviewed_draft)
+    if commit:db.commit()
     return case
 
 def case_row(db,w,c,case):

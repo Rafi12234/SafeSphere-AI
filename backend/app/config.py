@@ -79,6 +79,8 @@ class Settings(BaseSettings):
     ai_local_inference_enabled: bool = False
     ai_local_inference_isolated: bool = False
     # Unpaid Gemini is isolated to authored synthetic diagnostics.
+    gemini_paid_api_key: str = Field(default="",repr=False,exclude=True)
+    gemini_paid_min_interval_seconds: int = Field(default=6,ge=1,le=3600)
     gemini_paid_project_confirmed: bool = False  # Operator verifies billing and provider terms.
     gemini_demo_enabled: bool = False
     gemini_free_project_confirmed: bool = False
@@ -130,7 +132,7 @@ def apply_profile(settings: Settings) -> Settings:
           "smtp_email","smtp_app_password","cybercrime_email"}
     defaults={name:field.get_default(call_default_factory=True) for name,field in Settings.model_fields.items() if name not in keep}
     paid = settings.gemini_paid_project_confirmed and settings.ai_real_provider=="gemini_paid"
-    paid_config = {name:getattr(settings,name) for name in ("gemini_paid_project_confirmed","ai_real_provider","ai_a1_data_transfer_approved","ai_a2_data_transfer_approved","ai_a2_decoder_isolation_approved","ai_default_text_model_revision","ai_default_image_model_revision","ai_default_gif_model_revision","ai_default_video_model_revision") } if paid else {}
+    paid_config = {name:getattr(settings,name) for name in ("gemini_paid_project_confirmed","gemini_paid_api_key","gemini_paid_min_interval_seconds","ai_real_provider","ai_a1_data_transfer_approved","ai_a2_data_transfer_approved","ai_a2_decoder_isolation_approved","ai_default_text_model_revision","ai_default_image_model_revision","ai_default_gif_model_revision","ai_default_video_model_revision") } if paid else {}
     return settings.model_copy(update={**defaults,
         "comment_ingestion_enabled":True,"meta_gateway_enabled":True,"outbox_dispatch_enabled":True,
         "media_storage_enabled":True,"media_storage_provider":"cloudinary","security_hardening_enabled":True,

@@ -14,7 +14,9 @@ def check():
     try:
         require_facebook_setup(s)
         from .gemini_demo_transport import keys
-        if not storage_configured(s) or not keys(s):raise ValueError("Credentials missing")
+        from .gemini_paid_provider import enabled as paid_enabled
+        if not storage_configured(s) or not (paid_enabled(s) if s.ai_real_provider=="gemini_paid" else keys(s)):
+            raise ValueError("Credentials missing")
         engine=get_engine()
         with engine.connect() as db:report=inspect(db)
         if not report["schema_and_checked_links_ready"]:
@@ -33,10 +35,9 @@ def main():
         ["app.ingestion_worker"],["app.media_worker"],["app.outbox_dispatcher"]]
     s=get_settings()
     if s.ai_real_scheduler_enabled:
-        from .real_run import POOLS,configured
+        from .real_run import configured
         if not configured(s):raise SystemExit("Paid Gemini configuration incomplete: verify transfer and decoder approvals")
-        commands.extend([["app.real_scheduler","--pool",pool] for pool in POOLS])
-        commands.extend([["app.ai_incidents"],["app.a4_reports"]])
+        commands.extend([["app.hackathon_scheduler"],["app.ai_incidents"],["app.hackathon_report_worker"],["app.a4_reports"]])
     try:
         for cmd in commands:children.append(subprocess.Popen([sys.executable,"-m",*cmd],cwd=root))
         while all(c.poll() is None for c in children):time.sleep(0.5)

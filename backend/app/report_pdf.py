@@ -32,10 +32,18 @@ h3{font-size:11pt;margin-bottom:2pt} p{margin:5pt 0;white-space:pre-wrap;overflo
         m=entry["manifest"];a=m.get("assessment",{}).get("payload",{})
         out.append("<div class='entry'><h3>Evidence "+e(entry["id"])+"</h3><p class='small'>Comment "+e(m["provider_comment_id"])+" · Post "+e(m["provider_post_id"])+" · Source version "+e(m["content_version"])+"\nPublished UTC: "+e(m["published_at"])+"\nBangladesh time: "+e(dhaka(m["published_at"]))+"\nSelected UTC: "+e(m["selected_at"])+"\nSource version hash: "+e(m["source_hash"])+"\nSnapshot SHA-256: "+e(entry["sha256"])+"</p>")
         out.append("<p>Available display name (not verified identity): "+e(m["author_display_name"])+"</p><p>Original link: "+e(m["permalink"])+"</p><p class='quote'>"+e(m["text"])+"</p>")
+        if m.get("scoped_provider_author_id"):
+            out.append("<p class='small'>Page-scoped author identifier (not verified identity): "+e(m["scoped_provider_author_id"])+"</p>")
+        if m.get("manual_profile_url"):
+            out.append("<p class='small'>Operator-supplied profile link (unverified): "+e(m["manual_profile_url"])+"</p>")
         out.append("<p>Stored post context at selection: "+e(m["post_caption"])+"</p><p>Stored parent context at selection: "+e(m["parent_text"])+"</p>")
         out.append("<p>Attachment: "+e(m["attachment_status"])+"</p>")
         if m["attachment"]: out.append("<p class='small'>Retained rendition hash: "+e(m["attachment"]["sha256"])+" · "+e(m["attachment"]["mime"])+" · "+e(m["attachment"]["bytes"])+" bytes (not attached to PDF)</p>")
         out.append("<p>AI assessment (not original evidence): "+e(a.get("primary_label"))+" · "+e(a.get("severity"))+" · "+e(a.get("coverage"))+"\n"+e(a.get("explanation"))+"</p><p class='small'>Source was "+("current" if entry["source_current"] else "changed/unavailable")+" when report requested.</p></div>")
+        for span in a.get("evidence_spans",[])[:20]:
+            out.append("<p class='quote'>Exact text evidence: "+e(span.get("quote"))+"</p>")
+        for obs in a.get("observations",[])[:16]:
+            out.append("<p>Frame "+e(obs.get("frame_index"))+": "+e(obs.get("observation"))+" · Machine-read text (unverified): "+e(obs.get("visible_text"))+"</p>")
     out.append("<h2>Legal source passages — not legal findings</h2><p>Applicability date requested: "+e(manifest["as_of"])+" · "+e(manifest["policy_status"])+"</p>")
     if not manifest["citations"]:out.append("<p>No verified applicable passage available. Abstain from legal claims; request legal review.</p>")
     for item in manifest["citations"]:

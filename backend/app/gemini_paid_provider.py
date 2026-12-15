@@ -1,15 +1,22 @@
 """Explicit paid Gemini A1/A2 transport. No implicit consent, keys or retry."""
 import json
+from types import SimpleNamespace
 import httpx
 from . import gemini_demo_transport as g
 from .provider_projection import project
 
 PROVIDER="gemini_paid"
 
+def key(settings):
+    # Separate reviewed billed credential from the free diagnostics list.
+    keys=g.keys(SimpleNamespace(gemini_api_key=settings.gemini_paid_api_key))
+    if len(keys)!=1:raise ValueError("Exactly one billing-enabled Gemini key required")
+    return keys[0]
+
 def enabled(settings):
     try:
         return bool(settings.ai_real_provider==PROVIDER and settings.gemini_paid_project_confirmed
-            and not settings.gemini_demo_enabled and len(g.keys(settings))==1
+            and not settings.gemini_demo_enabled and bool(key(settings))
             and settings.ai_a1_microbatch_size==1 and not settings.ai_a1_async_batch_size
             and not settings.ai_a1_async_batch_transfer_approved and not settings.ai_a1_escalation_enabled)
     except (ValueError,AttributeError):
@@ -25,7 +32,7 @@ def run(settings,body,approval,*,client_factory=None):
     factory=client_factory or (lambda:httpx.Client(timeout=httpx.Timeout(120,connect=5),follow_redirects=False,trust_env=False))
     with factory() as client:
         with client.stream("POST",g.ROOT+approval.model_id+":generateContent",json=payload,
-                           headers={"x-goog-api-key":g.keys(settings)[0]}) as response:
+                           headers={"x-goog-api-key":key(settings)}) as response:
             if response.status_code!=200:
                 raise ValueError("Gemini dispatch unconfirmed")
             buf=bytearray()

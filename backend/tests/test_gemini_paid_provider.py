@@ -8,11 +8,13 @@ from app import gemini_paid_provider as g
 
 def settings(**kw):
     return Settings(_env_file=None,database_url="postgresql://fixture",jwt_secret="x"*32,
-        ai_real_provider="gemini_paid",gemini_api_key="A"*32,**kw)
+        ai_real_provider="gemini_paid",gemini_paid_api_key="A"*32,gemini_api_key=",".join(str(i).zfill(32) for i in range(20)),**kw)
 
 def test_explicit_paid_gate():
     assert not g.enabled(settings())
     assert g.enabled(settings(gemini_paid_project_confirmed=True))
+    assert not g.enabled(settings(gemini_paid_project_confirmed=True).model_copy(update={"gemini_paid_api_key":""}))
+    assert not g.enabled(settings(gemini_paid_project_confirmed=True).model_copy(update={"gemini_paid_api_key":"A"*32+","+"B"*32}))
     assert not g.enabled(settings(gemini_paid_project_confirmed=True,gemini_demo_enabled=True))
     p=apply_profile(settings(safesphere_profile="hackathon",gemini_paid_project_confirmed=True))
     assert g.enabled(p) and p.ai_real_scheduler_enabled and not p.gemini_demo_enabled

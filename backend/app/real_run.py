@@ -139,7 +139,8 @@ def start_run(engine,settings,workspace,post,actor,*,models,cap_usd,monitor=Fals
             db.execute(text("INSERT INTO analysis_run_text_escalation(job_id,approval_id) VALUES(:j,:a)"),{"j":job.id,"a":escalation})
         register_fusion_config(db,job.id)
         db.add(AuditLog(workspace_id=workspace,actor_user_id=actor,event_type="analysis.run_created",
-            object_type="social_post",object_id=post,metadata_json={"job_id":str(job.id),"cap_usd":str(cap),"monitor":monitor}))
+            object_type="social_post",object_id=post,metadata_json={"job_id":str(job.id),"cap_usd":str(cap),"monitor":monitor,
+                "hackathon_auto_report":getattr(settings,"safesphere_profile","advanced")=="hackathon" and local_provider.selected(settings)=="gemini_paid" and not monitor}))
         sync_state(db,job,now)
         ident=job.id
         db.commit()

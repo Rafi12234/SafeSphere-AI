@@ -284,3 +284,6 @@ Hackathon real inference follow-up: optional paid Gemini A1/A2 route uses existi
 
 
 Private trial email: explicit report reject outcome, existing exact report/package approval plus separate send consent, fixed configured personal Gmail recipient, TLS SMTP and durable no-resend audit latch. No official submission, no inbox-delivery claim. Mock tests added; live credentials and end-to-end verification pending.
+
+
+Hackathon follow-up: one local scheduler cycles history, text/image/GIF/video/fusion with shared paid-dispatch pacing and unresolved-receipt hold; independent advanced workers unchanged. Separate paid key from free diagnostic list. New local draft worker consumes only explicitly marked completed runs after A3 projection drains; bounded incident-group PDFs, up to 10 evidence items per report, no fabricated approval; expired/stale evidence marked skipped. No finding means no incident complaint PDF. Whole-post consolidated PDF and live credentials remain pending. CI pending.

@@ -107,8 +107,11 @@ def run_status(job_id:UUID,request:Request,db:SessionDep):
     # post_progress is intentionally latest-run only. Never mislabel a prior run.
     if not progress or progress["job_id"]!=str(job_id):
         progress=None
+    from .hackathon_report_worker import status as report_status
+    draft_reports=report_status(db,w,job_id) if get_settings().safesphere_profile=="hackathon" else None
     return {"job_id":str(job_id),"status":run["status"],"progress":progress,
-        "budget":{k:str(v) for k,v in budget.items()} if budget else None,"can_manage":real_run._owner(db,w,actor)}
+        "budget":{k:str(v) for k,v in budget.items()} if budget else None,"can_manage":real_run._owner(db,w,actor),
+        "draft_reports":draft_reports}
 
 @router.get("/runs/{job_id}/comments/{comment_id}")
 def comment_results(job_id:UUID,comment_id:UUID,request:Request,db:SessionDep):

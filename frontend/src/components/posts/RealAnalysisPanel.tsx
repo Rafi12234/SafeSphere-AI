@@ -7,7 +7,7 @@ import { type AnalysisProgress } from "./preparationAction";
 import { canLaunch,resultStatus } from "./realAnalysisState";
 
 type Ready={ready:boolean;can_manage:boolean;monitor_available:boolean;message:string|null};
-type Run={status:string;can_manage:boolean;budget:{cap_usd:string;reserved_usd:string;spent_usd:string}|null};
+type Run={status:string;can_manage:boolean;draft_reports?:{state:string;queued:number;ready:number;failed:number;skipped:number;cases:{case_id:string;status:string}[]}|null;budget:{cap_usd:string;reserved_usd:string;spent_usd:string}|null};
 type Assessment={stage:string;outcome:string;reused:boolean;payload:{
   primary_label:string;labels:string[];severity:string;explanation:string;coverage:string;requires_review:boolean;
   escalation?:{status:string;primary:{primary_label:string;severity:string;explanation:string};stronger?:{primary_label:string;severity:string;explanation:string}};
@@ -22,7 +22,7 @@ export function RealAnalysisPanel({postId,run,preparing}:{postId:string;run?:Ana
   const [stop,setStop]=useState(false);
   const active=run?.status==="active"||run?.status==="paused";
   const ready=useQuery({queryKey:["analysis","ready",postId],queryFn:()=>apiClient<Ready>("/analysis/posts/"+postId+"/readiness"),retry:false,enabled:!active,refetchOnWindowFocus:true});
-  const info=useQuery({queryKey:["analysis","run",run?.job_id],queryFn:()=>apiClient<Run>("/analysis/runs/"+run?.job_id),enabled:!!run?.job_id,retry:false,refetchInterval:active?5000:false});
+  const info=useQuery({queryKey:["analysis","run",run?.job_id],queryFn:()=>apiClient<Run>("/analysis/runs/"+run?.job_id),enabled:!!run?.job_id,retry:false,refetchInterval:q=>active||q.state.data?.draft_reports?.state==="preparing"||q.state.data?.draft_reports?.state==="rendering"?5000:false});
   function invalidate(){
     void qc.invalidateQueries({queryKey:["ingestion","selected-status"]});
     void qc.invalidateQueries({queryKey:["analysis"]});
@@ -40,6 +40,7 @@ export function RealAnalysisPanel({postId,run,preparing}:{postId:string;run?:Ana
       <Button size="sm" disabled={control.isPending} onClick={()=>control.mutate("stop")}>Confirm stop</Button>
     </div>}
     {active && !run?.budget_approved && <p role="note" className="text-xs text-muted-foreground">Budget blocked. A workspace operator must approve further spend.</p>}
+    {info.data?.draft_reports&&<div className="rounded border p-2 space-y-1 text-xs"><p className="font-medium">Automatic incident draft PDFs</p><p>{info.data.draft_reports.state.replaceAll("_"," ")} · {info.data.draft_reports.ready} ready · {info.data.draft_reports.failed} failed · {info.data.draft_reports.skipped} evidence items skipped</p><p>Drafts are grouped by incident; all require human review and separate send confirmation.</p><a className="underline" href="/cases">Open evidence cases and reports</a></div>}
     {!active && ready.data?.ready && <form className="space-y-2" onSubmit={event=>{event.preventDefault();if(canLaunch(true,active,preparing,cap))launch.mutate();}}>
       <label className="text-xs block">Maximum approved run cost (USD)
         <input className="ml-2 rounded border bg-background px-2 py-1" inputMode="decimal" value={cap} onChange={e=>setCap(e.target.value)} placeholder="Enter cap" required/>
