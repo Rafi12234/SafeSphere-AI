@@ -7,7 +7,7 @@ from sqlalchemy import text
 from sqlalchemy.orm import Session
 from .db import get_db,get_engine
 from .config import get_settings
-from .facebook import _workspace_context
+from .facebook import _workspace_context,_require_origin
 from .ingestion import _authorized_posts
 from . import real_run
 from .ai_results import current_results
@@ -38,6 +38,7 @@ def launch_ready(db,settings,workspace,connection,actor):
 
 class StartInput(BaseModel):
     model_config=ConfigDict(extra="forbid",strict=True)
+    free_content_confirmed:bool=False
     cap_usd:str=Field(min_length=1,max_length=25,pattern=r"^[0-9]+(?:\.[0-9]{1,12})?$")
     monitor:bool=False
 
@@ -50,10 +51,11 @@ def readiness(post_id:UUID,request:Request,db:SessionDep):
     actor,w=_workspace_context(request,db)
     conn,posts=_authorized_posts(db,w,[post_id])
     settings=get_settings()
-    ready=launch_ready(db,settings,w,conn,actor)
+    free=settings.ai_real_provider=="gemini_free"
+    ready=(real_run.configured(settings) and bool(conn.retention_days) and real_run._owner(db,w,actor)) if free else launch_ready(db,settings,w,conn,actor)
     can_manage=real_run._owner(db,w,actor)
-    monitor=ready and real_run._monitor_ready(db,settings,w,conn.id,post_id)
-    return {"ready":ready,"can_manage":can_manage,"monitor_available":monitor,
+    monitor=not free and ready and real_run._monitor_ready(db,settings,w,conn.id,post_id)
+    return {"ready":ready,"can_manage":can_manage,"monitor_available":monitor,"free_trial":free,
         "message":None if ready else "Real analysis requires approved server configuration and workspace budget."}
 
 @router.post("/posts/{post_id}/start",status_code=202)
@@ -63,13 +65,15 @@ def start(post_id:UUID,payload:StartInput,request:Request,db:SessionDep):
     settings=get_settings()
     if not real_run._owner(db,w,actor):
         raise HTTPException(403,"Workspace owner required")
-    if not launch_ready(db,settings,w,conn,actor):
+    free=settings.ai_real_provider=="gemini_free"
+    if free:_require_origin(request,settings)
+    if not (real_run.configured(settings) and bool(conn.retention_days) if free else launch_ready(db,settings,w,conn,actor)):
         raise HTTPException(409,"Real analysis prerequisites are not approved")
     models=default_models(settings)
     # Release read locks before the independent write transaction.
     db.rollback()
     try:
-        job=real_run.start_run(get_engine(),settings,w,post_id,actor,models=models,cap_usd=payload.cap_usd,monitor=payload.monitor)
+        job=real_run.start_run(get_engine(),settings,w,post_id,actor,models=models,cap_usd=payload.cap_usd,monitor=payload.monitor,free_content_confirmed=payload.free_content_confirmed)
     except ValueError as exc:
         raise HTTPException(409,str(exc)) from None
     return {"job_id":str(job),"status":"queued"}

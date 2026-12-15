@@ -6,7 +6,7 @@ import { Button } from "@/components/ui/button";
 import { type AnalysisProgress } from "./preparationAction";
 import { canLaunch,resultStatus } from "./realAnalysisState";
 
-type Ready={ready:boolean;can_manage:boolean;monitor_available:boolean;message:string|null};
+type Ready={free_trial?:boolean;ready:boolean;can_manage:boolean;monitor_available:boolean;message:string|null};
 type Run={status:string;can_manage:boolean;draft_reports?:{state:string;queued:number;ready:number;failed:number;skipped:number;cases:{case_id:string;status:string}[]}|null;budget:{cap_usd:string;reserved_usd:string;spent_usd:string}|null};
 type Assessment={stage:string;outcome:string;reused:boolean;payload:{
   primary_label:string;labels:string[];severity:string;explanation:string;coverage:string;requires_review:boolean;
@@ -18,6 +18,7 @@ type Assessment={stage:string;outcome:string;reused:boolean;payload:{
 export function RealAnalysisPanel({postId,run,preparing}:{postId:string;run?:AnalysisProgress|null;preparing:boolean}) {
   const qc=useQueryClient();
   const [cap,setCap]=useState("");
+  const [confirmed,setConfirmed]=useState(false);
   const [monitor,setMonitor]=useState(false);
   const [stop,setStop]=useState(false);
   const active=run?.status==="active"||run?.status==="paused";
@@ -27,7 +28,8 @@ export function RealAnalysisPanel({postId,run,preparing}:{postId:string;run?:Ana
     void qc.invalidateQueries({queryKey:["ingestion","selected-status"]});
     void qc.invalidateQueries({queryKey:["analysis"]});
   }
-  const launch=useMutation({mutationFn:()=>apiClient("/analysis/posts/"+postId+"/start",{method:"POST",body:JSON.stringify({cap_usd:cap,monitor:monitor&&!!ready.data?.monitor_available})}),onSuccess:invalidate});
+  const free=!!ready.data?.free_trial;
+  const launch=useMutation({mutationFn:()=>apiClient("/analysis/posts/"+postId+"/start",{method:"POST",body:JSON.stringify({cap_usd:free?"0":cap,monitor:!free&&monitor&&!!ready.data?.monitor_available,free_content_confirmed:free&&confirmed})}),onSuccess:invalidate});
   const control=useMutation({mutationFn:(action:"pause"|"resume"|"stop")=>apiClient("/analysis/runs/"+run?.job_id+"/control",{method:"POST",body:JSON.stringify({action})}),onSuccess:()=>{setStop(false);invalidate();}});
   return <section className="space-y-2 border-t pt-2" aria-label="Real analysis">
     {run && info.data?.budget && <p className="text-xs">Run spend: ${info.data.budget.spent_usd} · Reserved: ${info.data.budget.reserved_usd} · Cap: ${info.data.budget.cap_usd} USD</p>}
@@ -41,13 +43,14 @@ export function RealAnalysisPanel({postId,run,preparing}:{postId:string;run?:Ana
     </div>}
     {active && !run?.budget_approved && <p role="note" className="text-xs text-muted-foreground">Budget blocked. A workspace operator must approve further spend.</p>}
     {info.data?.draft_reports&&<div className="rounded border p-2 space-y-1 text-xs"><p className="font-medium">Automatic incident draft PDFs</p><p>{info.data.draft_reports.state.replaceAll("_"," ")} · {info.data.draft_reports.ready} ready · {info.data.draft_reports.failed} failed · {info.data.draft_reports.skipped} evidence items skipped</p><p>Drafts are grouped by incident; all require human review and separate send confirmation.</p><a className="underline" href="/cases">Open evidence cases and reports</a></div>}
-    {!active && ready.data?.ready && <form className="space-y-2" onSubmit={event=>{event.preventDefault();if(canLaunch(true,active,preparing,cap))launch.mutate();}}>
+    {!active && ready.data?.ready && <form className="space-y-2" onSubmit={event=>{event.preventDefault();if(free?confirmed&&!preparing:canLaunch(true,active,preparing,cap))launch.mutate();}}>
+      {free?<label className="text-sm flex items-start gap-2"><input type="checkbox" checked={confirmed} onChange={e=>setConfirmed(e.target.checked)}/>I reviewed the stored comment text and media on this controlled Page post; it contains no personal, confidential or sensitive information in the content itself. Analyze only these saved versions using unpaid Gemini. Commenter metadata stays local.</label>:<>
       <label className="text-xs block">Maximum approved run cost (USD)
         <input className="ml-2 rounded border bg-background px-2 py-1" inputMode="decimal" value={cap} onChange={e=>setCap(e.target.value)} placeholder="Enter cap" required/>
       </label>
       <label className="text-xs flex items-center gap-2"><input type="checkbox" checked={monitor&&!!ready.data.monitor_available} disabled={!ready.data.monitor_available} onChange={e=>setMonitor(e.target.checked)}/> Continue monitoring new/edited comments (within cap)</label>
-      <p className="text-xs text-muted-foreground">Actual provider usage plus eligible markup is charged. The cap is a spending limit, not a price quote. Coverage depends on available comments and media.</p>
-      <Button size="sm" disabled={launch.isPending||!canLaunch(true,active,preparing,cap)}>{launch.isPending?"Starting...":"Start Analysis"}</Button>
+      <p className="text-xs text-muted-foreground">Actual provider usage plus eligible markup is charged. The cap is a spending limit, not a price quote. Coverage depends on available comments and media.</p></>}
+      <Button size="sm" disabled={launch.isPending||(free?!confirmed||preparing:!canLaunch(true,active,preparing,cap))}>{launch.isPending?"Starting...":"Start Analysis"}</Button>
     </form>}
     {!active && !ready.data?.ready && <p className="text-xs text-muted-foreground">{ready.isFetching?"Checking analysis readiness…":"Real analysis is not enabled for this post. Saved comments remain available."}</p>}
     {(launch.error||control.error||info.error||ready.error) && <p role="alert" className="text-xs text-destructive">{(launch.error||control.error||info.error||ready.error)?.message}</p>}

@@ -251,3 +251,5 @@ Owner requested minimal local setup. Default template is local credentials profi
 2026-12-15 — Owner requests personal-email trial simulation. Local-only Gmail SMTP with explicit exact-version/recipient/send approval and no automatic retry. Manual official export retained. No real credentials or mail sent in tests.
 
 2026-12-15 — Hackathon serial scheduling and automatic incident drafts: preserve free diagnostic key list; separate billed credential, one local scheduler, DB-backed pacing/ambiguous hold, case drafts only after terminal marked runs. Human approval and separate exact PDF send confirmation unchanged. No automatic official submission or unverified identity claims. CI/live pending.
+
+2026-12-15 — Free real-content trial requested. Owner must review actual stored controlled content; raw identifiers remain local, no re-fetch/monitor, media hashes fenced, no quota bypass. Separate local consent and model registry entries, advanced approval contracts retained. CI/live pending.

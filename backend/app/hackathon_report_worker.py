@@ -15,8 +15,7 @@ MARK="analysis.hackathon_drafts_"
 STATES=("candidate","triage","under_review","confirmed","needs_context","reopened")
 
 def enabled(s):
-    return (s.safesphere_profile=="hackathon" and s.ai_real_provider=="gemini_paid"
-            and s.gemini_paid_project_confirmed and s.ai_incidents_enabled and s.ai_evidence_enabled and s.ai_reports_enabled)
+    return (s.safesphere_profile=="hackathon" and (s.ai_real_provider=="gemini_paid" and s.gemini_paid_project_confirmed or s.ai_real_provider=="gemini_free" and s.gemini_free_real_content_enabled) and s.ai_incidents_enabled and s.ai_evidence_enabled and s.ai_reports_enabled)
 
 def event(db,row,kind,**meta):
     db.add(AuditLog(workspace_id=row["workspace_id"],actor_user_id=row["created_by"],event_type=MARK+kind,

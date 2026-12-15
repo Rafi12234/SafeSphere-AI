@@ -18,7 +18,7 @@ from .run_orchestrator import reconcile_run,route_fresh_batch
 from .ai_costs import amount,quantities,_exceeds
 from .ai_results import digest
 from .ai_fusion import register_fusion_config,process_one_fusion
-from . import a1_provider,a2_provider,local_provider
+from . import a1_provider,a2_provider,local_provider,gemini_free_provider
 
 STAGES=("text","image","gif","video")
 POOLS=("history","fresh",*STAGES,"fusion")
@@ -41,6 +41,9 @@ def _model_config(db,workspace,connection,stage,model,settings=None):
     approvals="ai_a1_model_approvals" if stage=="text" else "ai_a2_model_approvals"
     transfers="ai_text_transfer_approvals" if stage=="text" else "ai_media_transfer_approvals"
     provider=local_provider.selected(settings)
+    if provider==gemini_free_provider.PROVIDER:
+        if not gemini_free_provider.model_config(db,settings,stage,model):raise ValueError("Local free trial model unavailable")
+        return {"stage":stage,"model":model,"prompt":adapter.PROMPT_KEY,"policy":adapter.POLICY_KEY,"extractor":adapter.EXTRACTOR_KEY}
     mode="internal" if provider==local_provider.PROVIDER else "online"
     row=db.execute(text(f"""SELECT g.id,g.model_id,g.revision,p.markup_eligible,p.id AS price_id,p.rates,a.id AS approval_id
         FROM model_registry g JOIN {approvals} a ON a.model_revision_id=g.id
@@ -72,14 +75,16 @@ def _monitor_ready(db,settings,workspace,connection,post):
         SELECT 1 FROM post_webhook_subscriptions WHERE workspace_id=:w AND connection_id=:c
             AND post_id=:p AND enabled)"""),{"w":workspace,"c":connection,"p":post}).scalar_one()
 
-def start_run(engine,settings,workspace,post,actor,*,models,cap_usd,monitor=False):
+def start_run(engine,settings,workspace,post,actor,*,models,cap_usd,monitor=False,free_content_confirmed=False):
     """Create one durable run; no Meta/model call and no implicit approval."""
     if not configured(settings):
         raise ValueError("Real run execution is disabled or unconfigured")
-    if set(models)!=set(STAGES) or not all(isinstance(v,UUID) for v in models.values()):
+    free=local_provider.selected(settings)==gemini_free_provider.PROVIDER
+    if free and (not free_content_confirmed or monitor):raise ValueError("Confirm reviewed stored non-personal content; no monitoring in free trial")
+    if not free and (not models or set(models)!=set(STAGES) or not all(isinstance(v,UUID) for v in models.values())):
         raise ValueError("Explicit approved text/image/GIF/video model revisions required")
     cap=amount(cap_usd)
-    if not 0<cap<1000000000 or type(monitor) is not bool:
+    if (cap!=0 if free else not 0<cap<1000000000) or type(monitor) is not bool:
         raise ValueError("Finite approved run cap required")
     now=datetime.now(timezone.utc)
     with Session(engine) as db:
@@ -104,6 +109,9 @@ def start_run(engine,settings,workspace,post,actor,*,models,cap_usd,monitor=Fals
             raise ValueError("Selected authorized Page and retention approval required")
         if monitor and not _monitor_ready(db,settings,workspace,conn.id,post):
             raise ValueError("Approved webhook subscription required for monitoring")
+        if free:
+            models=gemini_free_provider.register_models(db,settings)
+            db.execute(text("INSERT INTO ai_workspace_budgets(workspace_id,cap_usd,approved_at) VALUES(:w,0,now()) ON CONFLICT(workspace_id) DO NOTHING"),{"w":workspace})
         configs=[_model_config(db,workspace,conn.id,stage,models[stage],settings) for stage in STAGES]
         escalation=None
         if settings.ai_a1_escalation_enabled:
@@ -138,9 +146,10 @@ def start_run(engine,settings,workspace,post,actor,*,models,cap_usd,monitor=Fals
         if escalation is not None:
             db.execute(text("INSERT INTO analysis_run_text_escalation(job_id,approval_id) VALUES(:j,:a)"),{"j":job.id,"a":escalation})
         register_fusion_config(db,job.id)
+        if free:gemini_free_provider.snapshot(db,job,actor)
         db.add(AuditLog(workspace_id=workspace,actor_user_id=actor,event_type="analysis.run_created",
             object_type="social_post",object_id=post,metadata_json={"job_id":str(job.id),"cap_usd":str(cap),"monitor":monitor,
-                "hackathon_auto_report":getattr(settings,"safesphere_profile","advanced")=="hackathon" and local_provider.selected(settings)=="gemini_paid" and not monitor}))
+                "hackathon_auto_report":getattr(settings,"safesphere_profile","advanced")=="hackathon" and local_provider.selected(settings) in ("gemini_paid","gemini_free") and not monitor}))
         sync_state(db,job,now)
         ident=job.id
         db.commit()
@@ -231,6 +240,8 @@ def process_one(engine,settings,workspace,job_id,pool,*,client_factory=None):
     # Resolve persisted terminal work before claiming more history.
     reconcile_run(engine,job_id)
     if pool=="history":
+        if local_provider.selected(settings)==gemini_free_provider.PROVIDER:
+            return gemini_free_provider.stored_page(engine,workspace,job_id)
         from .ingestion_worker import process_one_page
         return "fetched" if process_one_page(engine,settings,allow_analysis=True,real_only=True,
             workspace_id=workspace,job_id=job_id) else "idle"

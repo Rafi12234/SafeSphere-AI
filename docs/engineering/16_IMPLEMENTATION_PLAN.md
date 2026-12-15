@@ -287,3 +287,6 @@ Private trial email: explicit report reject outcome, existing exact report/packa
 
 
 Hackathon follow-up: one local scheduler cycles history, text/image/GIF/video/fusion with shared paid-dispatch pacing and unresolved-receipt hold; independent advanced workers unchanged. Separate paid key from free diagnostic list. New local draft worker consumes only explicitly marked completed runs after A3 projection drains; bounded incident-group PDFs, up to 10 evidence items per report, no fabricated approval; expired/stale evidence marked skipped. No finding means no incident complaint PDF. Whole-post consolidated PDF and live credentials remain pending. CI pending.
+
+
+Local free real-content trial added separately from paid and sample modes: exact stored snapshot, explicit owner content review, metadata minimization and conservative project-wide scheduling; real Gemini responses validated into existing A1/A2/A3/A4 pipeline. CI/live pending. No production model evaluation claims, no quota hopping, no official delivery.

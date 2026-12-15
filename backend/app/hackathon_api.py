@@ -20,7 +20,7 @@ def status(request:Request,db:Session=Depends(get_db)):
     _workspace_context(request,db,manage=True)
     try:ready=s.gemini_demo_enabled and bool(g.keys(s))
     except g.Blocked:ready=False
-    return {"enabled":ready,"synthetic_only":True,"model":s.gemini_model,"real_analysis_available":False,"paid_route_selected":s.ai_real_provider=="gemini_paid"}
+    return {"enabled":ready,"synthetic_only":True,"model":s.gemini_model,"real_analysis_available":False,"paid_route_selected":s.ai_real_provider in ("gemini_paid","gemini_free")}
 
 @router.post("/gemini")
 def gemini(payload:DemoRequest,request:Request,db:Session=Depends(get_db)):

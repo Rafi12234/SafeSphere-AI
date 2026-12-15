@@ -25,6 +25,9 @@ def model_ok(model,revision):
         and isinstance(revision,str) and DIGEST.fullmatch(revision))
 def price_ok(provider,model,revision,rates,markup):
     if provider=="openai":return True
+    if provider=="gemini_free":
+        from .gemini_demo_transport import MODEL
+        return bool(MODEL.fullmatch(model) and MODEL.fullmatch(revision) and not markup and all(v==0 for v in rates.values()))
     if provider=="gemini_paid":
         from .gemini_demo_transport import MODEL
         return bool(MODEL.fullmatch(model) and MODEL.fullmatch(revision))

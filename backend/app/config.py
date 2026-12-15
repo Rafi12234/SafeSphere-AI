@@ -75,10 +75,12 @@ class Settings(BaseSettings):
     ai_a1_enabled: bool = False  # Separate explicit evaluation/activation gate.
     ai_a1_data_transfer_approved: bool = False  # Also requires scoped owner approval.
     # Local-only alternative for real Page inference without a paid API.
-    ai_real_provider: Literal["openai","ollama_local","gemini_paid"] = "openai"
+    ai_real_provider: Literal["openai","ollama_local","gemini_paid","gemini_free"] = "openai"
     ai_local_inference_enabled: bool = False
     ai_local_inference_isolated: bool = False
     # Unpaid Gemini is isolated to authored synthetic diagnostics.
+    gemini_free_real_content_enabled: bool = False
+    gemini_free_max_requests_per_day: int = Field(default=20,ge=1,le=100000)
     gemini_paid_api_key: str = Field(default="",repr=False,exclude=True)
     gemini_paid_min_interval_seconds: int = Field(default=6,ge=1,le=3600)
     gemini_paid_project_confirmed: bool = False  # Operator verifies billing and provider terms.
@@ -132,6 +134,14 @@ def apply_profile(settings: Settings) -> Settings:
           "smtp_email","smtp_app_password","cybercrime_email"}
     defaults={name:field.get_default(call_default_factory=True) for name,field in Settings.model_fields.items() if name not in keep}
     paid = settings.gemini_paid_project_confirmed and settings.ai_real_provider=="gemini_paid"
+    free = settings.gemini_free_real_content_enabled and settings.ai_real_provider=="gemini_free"
+    free_config = {"gemini_free_real_content_enabled":True,"ai_real_provider":"gemini_free",
+        "gemini_model":settings.gemini_model or "gemini-3.5-flash-lite",
+        "gemini_expected_model_version":settings.gemini_expected_model_version or settings.gemini_model or "gemini-3.5-flash-lite",
+        "gemini_free_max_requests_per_day":settings.gemini_free_max_requests_per_day,
+        "gemini_paid_min_interval_seconds":max(12,settings.gemini_paid_min_interval_seconds),
+        "ai_a1_data_transfer_approved":True,"ai_a2_data_transfer_approved":True,
+        "ai_a2_decoder_isolation_approved":settings.ai_a2_decoder_isolation_approved} if free else {}
     paid_config = {name:getattr(settings,name) for name in ("gemini_paid_project_confirmed","gemini_paid_api_key","gemini_paid_min_interval_seconds","ai_real_provider","ai_a1_data_transfer_approved","ai_a2_data_transfer_approved","ai_a2_decoder_isolation_approved","ai_default_text_model_revision","ai_default_image_model_revision","ai_default_gif_model_revision","ai_default_video_model_revision") } if paid else {}
     return settings.model_copy(update={**defaults,
         "comment_ingestion_enabled":True,"meta_gateway_enabled":True,"outbox_dispatch_enabled":True,
@@ -139,7 +149,7 @@ def apply_profile(settings: Settings) -> Settings:
         "gemini_demo_enabled":bool(settings.gemini_api_key.strip()),
         "gemini_model":"gemini-3.5-flash-lite","gemini_expected_model_version":"",
         "gemini_demo_rpm":1,"gemini_demo_rpd":6,"gemini_demo_tpm":34816,
-        **paid_config, **({"gemini_demo_enabled":False,"ai_a1_enabled":True,"ai_a2_enabled":True,"ai_real_runs_enabled":True,"ai_real_scheduler_enabled":True,"ai_public_launch_enabled":True,"ai_incidents_enabled":True,"ai_evidence_enabled":True,"ai_reports_enabled":True,"ai_revisions_enabled":True,"ai_delivery_enabled":True} if paid else {})})
+        **paid_config, **free_config, **({"gemini_demo_enabled":False,"ai_a1_enabled":True,"ai_a2_enabled":True,"ai_real_runs_enabled":True,"ai_real_scheduler_enabled":True,"ai_public_launch_enabled":True,"ai_incidents_enabled":True,"ai_evidence_enabled":True,"ai_reports_enabled":True,"ai_revisions_enabled":True,"ai_delivery_enabled":True} if paid or free else {})})
 
 @lru_cache
 def get_settings() -> Settings:

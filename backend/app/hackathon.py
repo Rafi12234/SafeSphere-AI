@@ -15,7 +15,8 @@ def check():
         require_facebook_setup(s)
         from .gemini_demo_transport import keys
         from .gemini_paid_provider import enabled as paid_enabled
-        if not storage_configured(s) or not (paid_enabled(s) if s.ai_real_provider=="gemini_paid" else keys(s)):
+        from .gemini_free_provider import enabled as free_enabled
+        if not storage_configured(s) or not (paid_enabled(s) if s.ai_real_provider=="gemini_paid" else free_enabled(s) if s.ai_real_provider=="gemini_free" else keys(s)):
             raise ValueError("Credentials missing")
         engine=get_engine()
         with engine.connect() as db:report=inspect(db)
@@ -36,7 +37,7 @@ def main():
     s=get_settings()
     if s.ai_real_scheduler_enabled:
         from .real_run import configured
-        if not configured(s):raise SystemExit("Paid Gemini configuration incomplete: verify transfer and decoder approvals")
+        if not configured(s):raise SystemExit("Gemini real-content configuration incomplete: verify transfer and decoder approvals")
         commands.extend([["app.hackathon_scheduler"],["app.ai_incidents"],["app.hackathon_report_worker"],["app.a4_reports"]])
     try:
         for cmd in commands:children.append(subprocess.Popen([sys.executable,"-m",*cmd],cwd=root))
