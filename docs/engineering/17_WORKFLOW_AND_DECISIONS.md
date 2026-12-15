@@ -247,3 +247,5 @@ Owner requested minimal local setup. Default template is local credentials profi
 
 
 2026-12-15 — Private hackathon: add explicitly billing-confirmed Gemini adapter to existing A1/A2 pipeline. Preserve model/transfer/budget approvals, no data on unpaid path, no automatic retries, no production activation. CI and live verification pending.
+
+2026-12-15 — Owner requests personal-email trial simulation. Local-only Gmail SMTP with explicit exact-version/recipient/send approval and no automatic retry. Manual official export retained. No real credentials or mail sent in tests.

@@ -49,7 +49,7 @@ function ReportView({caseId,reportId,revision,manage,latest}:{caseId:string;repo
  if(!report)return null;
  const m=report.manifest;
  return <article className="border rounded-lg p-3 space-y-2 min-w-0">
-   <h4 className="font-semibold">Version {report.version_number} · {report.status==="approved"?"Internally reviewed":report.status.replaceAll("_"," ")}</h4>
+   <h4 className="font-semibold">Version {report.version_number} · {report.status==="approved"?"Approved":report.reviews?.[0]?.metadata.decision==="rejected"?"Rejected":report.status.replaceAll("_"," ")}</h4>
    <p className="text-xs text-muted-foreground">Draft for human/legal review; never authorizes delivery.</p>
    <p className="text-sm">{m.evidence.length} snapshots · {m.citations.length} verified passages · {m.mode} preparation · Date {m.as_of}</p>
    <p className="text-xs break-all">PDF SHA-256: {report.sha256}</p>
@@ -64,7 +64,7 @@ function ReportView({caseId,reportId,revision,manage,latest}:{caseId:string;repo
    </details>
    {report.reviews?.map((r,i)=><p key={i} className="text-xs">Human review: {r.metadata.decision} — {r.metadata.reason}</p>)}
    {manage&&latest&&report.status==="pending_review"&&<form className="space-y-2" onSubmit={e=>{e.preventDefault();if(reason.trim())change.mutate();}}>
-     <label className="block text-sm">Decision <select className="border rounded bg-background" value={decision} onChange={e=>setDecision(e.target.value)}><option value="reviewed">Internally reviewed</option><option value="needs_changes">Needs new version</option></select></label>
+     <label className="block text-sm">Decision <select className="border rounded bg-background" value={decision} onChange={e=>setDecision(e.target.value)}><option value="reviewed">Approve</option><option value="needs_changes">Correct / request new version</option><option value="rejected">Reject (do not send)</option></select></label>
      <textarea aria-label="Report review reason" value={reason} onChange={e=>setReason(e.target.value)} maxLength={1000} required className="w-full rounded border bg-background p-2 text-sm"/>
      <Button size="sm" disabled={!reason.trim()||change.isPending}>Record review</Button>
      {change.error&&<p role="alert" className="text-sm text-destructive">{change.error.message}</p>}

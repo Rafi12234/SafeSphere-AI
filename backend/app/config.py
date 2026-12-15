@@ -34,6 +34,9 @@ class Settings(BaseSettings):
     ops_heartbeat_stale_seconds: int = Field(default=900,ge=60,le=86400)
     billing_enabled: bool = False
     ai_delivery_enabled: bool = False
+    smtp_email: str = Field(default="",repr=False,exclude=True)
+    smtp_app_password: str = Field(default="",repr=False,exclude=True)
+    cybercrime_email: str = Field(default="",repr=False,exclude=True)  # Personal trial Gmail only.
     ai_revisions_enabled: bool = False
     telegram_enabled: bool = False
     telegram_bot_username: str = ""
@@ -123,7 +126,8 @@ def apply_profile(settings: Settings) -> Settings:
     # Reset stale advanced flags; never fabricate approvals.
     keep={"safesphere_profile","database_url","jwt_secret","facebook_app_id","facebook_app_secret",
           "facebook_config_id","facebook_token_encryption_key","facebook_graph_version",
-          "cloudinary_cloud_name","cloudinary_api_key","cloudinary_api_secret","gemini_api_key"}
+          "cloudinary_cloud_name","cloudinary_api_key","cloudinary_api_secret","gemini_api_key",
+          "smtp_email","smtp_app_password","cybercrime_email"}
     defaults={name:field.get_default(call_default_factory=True) for name,field in Settings.model_fields.items() if name not in keep}
     paid = settings.gemini_paid_project_confirmed and settings.ai_real_provider=="gemini_paid"
     paid_config = {name:getattr(settings,name) for name in ("gemini_paid_project_confirmed","ai_real_provider","ai_a1_data_transfer_approved","ai_a2_data_transfer_approved","ai_a2_decoder_isolation_approved","ai_default_text_model_revision","ai_default_image_model_revision","ai_default_gif_model_revision","ai_default_video_model_revision") } if paid else {}

@@ -281,3 +281,6 @@ Private hackathon simplification: credentials-only local profile, advanced templ
 
 
 Hackathon real inference follow-up: optional paid Gemini A1/A2 route uses existing per-stage approval, exact model revision, reservation and result validators; local launcher starts real workers when explicitly selected. No model registry/price/transfer/budget records seeded, no live billing or quality verification. Unpaid sample mode stays isolated. CI pending; SMTP and end-to-end acceptance remain open.
+
+
+Private trial email: explicit report reject outcome, existing exact report/package approval plus separate send consent, fixed configured personal Gmail recipient, TLS SMTP and durable no-resend audit latch. No official submission, no inbox-delivery claim. Mock tests added; live credentials and end-to-end verification pending.

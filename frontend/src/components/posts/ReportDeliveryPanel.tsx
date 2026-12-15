@@ -10,11 +10,15 @@ function requestId(ref:{current:{key:string;id:string}|null},value:unknown){
  if(ref.current?.key!==key)ref.current={key,id:crypto.randomUUID()};
  return ref.current.id;
 }
-function PackageView({p,root,latest,reviewed,refresh}:{p:Package;root:string;latest:boolean;reviewed:boolean;refresh:()=>void}){
+function PackageView({p,root,latest,reviewed,refresh,trialRecipient,trialStatus}:{p:Package;root:string;latest:boolean;reviewed:boolean;refresh:()=>void;trialRecipient?:string|null;trialStatus?:string|null}){
  const [password,setPassword]=useState(""),[consent,setConsent]=useState(false),[event,setEvent]=useState("user_reported_submitted"),[reference,setReference]=useState(""),[note,setNote]=useState("");
  const [downloadError,setDownloadError]=useState(""),[downloading,setDownloading]=useState(false),[exported,setExported]=useState(false);
  const exportRequest=useRef<{key:string;id:string}|null>(null),receiptRequest=useRef<{key:string;id:string}|null>(null);
  const path=root+"/"+p.id;
+ const [sendConsent,setSendConsent]=useState(false);
+ const trial=!!trialRecipient&&p.manifest.recipient_label===trialRecipient;
+ const send=useMutation({mutationFn:()=>apiClient<{status:string}>(path+"/send-trial-email",{method:"POST",body:JSON.stringify({expected_package_hash:p.package_hash,approval_id:p.approval?.id,expected_recipient:trialRecipient,consent:true})}),onSuccess:()=>{setSendConsent(false);refresh();}});
+ const mailStatus=trialStatus||send.data?.status;
  // Never retain a password in React Query mutation variables/cache.
  const [approving,setApproving]=useState(false),[approvalError,setApprovalError]=useState("");
  async function approve(){
@@ -64,6 +68,13 @@ function PackageView({p,root,latest,reviewed,refresh}:{p:Package;root:string;lat
    <Button size="sm" disabled={downloading||!canExport(p,latest,reviewed)} onClick={()=>void download()}>{downloading?"Verifying PDF…":"Export approved PDF"}</Button>
    {p.approval&&!p.approval.revoked_at&&<Button size="sm" variant="destructive" disabled={revoke.isPending} onClick={()=>revoke.mutate()}>Revoke approval</Button>}
   </div>
+  {trial&&<div className="border-t pt-3 space-y-2"><h6 className="font-medium text-sm">Trial email to {trialRecipient}</h6>
+   <p className="text-xs">Personal simulated recipient only. Not an official complaint or delivery.</p>
+   {!mailStatus&&canExport(p,latest,reviewed)&&<><label className="flex gap-2 items-start text-sm"><input type="checkbox" checked={sendConsent} onChange={e=>setSendConsent(e.target.checked)}/>I explicitly authorize emailing this exact approved PDF to the displayed test address.</label>
+   <Button size="sm" disabled={!sendConsent||send.isPending} onClick={()=>send.mutate()}>{send.isPending?"Sending…":"Confirm and send trial email"}</Button></>}
+   {mailStatus&&<p role="status" className="text-sm">{mailStatus==="accepted"?"SMTP accepted the trial email; inbox delivery not verified.":"Dispatch outcome uncertain; no automatic resend."}</p>}
+   {send.error&&<p role="alert" className="text-sm text-destructive">{send.error.message}</p>}
+  </div>}
   {exported&&<p role="status" className="text-sm">Verified PDF prepared for download. No report was sent.</p>}
   {downloadError&&<p role="alert" className="text-sm text-destructive">{downloadError}</p>}
   <div className="space-y-1"><h6 className="font-medium text-sm">Export and submission history</h6>
@@ -84,23 +95,24 @@ export function ReportDeliveryPanel({caseId,reportId,sha256,manifestHash,revisio
  const qc=useQueryClient();const root="/evidence-cases/"+caseId+"/reports/"+reportId+"/packages";
  const [recipient,setRecipient]=useState(""),[expanded,setExpanded]=useState(false);
  const req=useRef<{key:string;id:string}|null>(null);
- const q=useQuery({queryKey:["delivery-packages",caseId,reportId],queryFn:()=>apiClient<{items:Package[];official_delivery_available:boolean}>(root),enabled:expanded,retry:false,gcTime:0,refetchInterval:expanded?15000:false});
+ const q=useQuery({queryKey:["delivery-packages",caseId,reportId],queryFn:()=>apiClient<{items:Package[];official_delivery_available:boolean;trial_email_recipient?:string|null;trial_email_status?:string|null}>(root),enabled:expanded,retry:false,gcTime:0,refetchInterval:expanded?15000:false});
+ const target=recipient.trim()||q.data?.trial_email_recipient||"";
  const refresh=()=>void qc.invalidateQueries({queryKey:["delivery-packages",caseId,reportId]});
  const prepare=useMutation({mutationFn:()=>{
-  const body={expected_sha256:sha256,expected_manifest_hash:manifestHash,expected_case_revision:revision,recipient:recipient.trim()};
+  const body={expected_sha256:sha256,expected_manifest_hash:manifestHash,expected_case_revision:revision,recipient:target};
   return apiClient(root,{method:"POST",body:JSON.stringify({...body,request_id:requestId(req,body)})});
  },onSuccess:()=>{req.current=null;setRecipient("");refresh();}});
  return <details className="border rounded p-3 space-y-2" open={expanded} onToggle={e=>setExpanded(e.currentTarget.open)}>
-  <summary className="font-semibold text-sm">Final approval and manual export</summary>
+  <summary className="font-semibold text-sm">Final approval, export and trial email</summary>
   <p className="text-xs text-muted-foreground">Final authorization requires your SafeSphere password. Telegram cannot approve or send a report. No automated official delivery channel is enabled.</p>
   {q.isLoading&&<p>Loading packages…</p>}{q.error&&<p role="alert" className="text-sm">{q.error.message}</p>}
-  {latest&&reviewed&&q.data&&<form className="space-y-2" onSubmit={e=>{e.preventDefault();if(recipient.trim())prepare.mutate();}}>
-   <label className="block text-sm">Intended recipient / authority (verify independently)<input className={field} value={recipient} maxLength={200} onChange={e=>setRecipient(e.target.value)} required/></label>
-   <Button size="sm" disabled={!recipient.trim()||prepare.isPending}>Prepare exact manual package</Button>
+  {latest&&reviewed&&q.data&&<form className="space-y-2" onSubmit={e=>{e.preventDefault();if(target)prepare.mutate();}}>
+   <label className="block text-sm">Intended recipient / authority (verify independently)<input className={field} value={recipient} placeholder={q.data.trial_email_recipient||""} maxLength={200} onChange={e=>setRecipient(e.target.value)}/></label>
+   <Button size="sm" disabled={!target||prepare.isPending}>Prepare exact package</Button>
   </form>}
   {(!latest||!reviewed)&&<p className="text-xs">New export approvals require the latest internally reviewed version. Historical receipts remain distinct.</p>}
   {prepare.error&&<p role="alert" className="text-sm text-destructive">{prepare.error.message}</p>}
-  {q.data?.items.map(p=><PackageView key={p.id+":"+p.package_hash} p={p} root={root} latest={latest} reviewed={reviewed} refresh={refresh}/>)}
+  {q.data?.items.map(p=><PackageView key={p.id+":"+p.package_hash} p={p} root={root} latest={latest} reviewed={reviewed} refresh={refresh} trialRecipient={q.data?.trial_email_recipient} trialStatus={q.data?.trial_email_status}/>)}
   <Button size="sm" variant="outline" disabled={!expanded||q.isFetching} onClick={()=>void q.refetch()}>Refresh packages</Button>
  </details>;
 }
