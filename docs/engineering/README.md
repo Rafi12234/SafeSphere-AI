@@ -1,6 +1,6 @@
 # SafeSphere AI — Engineering handbook
 
-**Architecture baseline:** revised 2026-12-08. Current implementation baseline `8b9c71ed1a23676fbccd503e94e369f059afefe0`; Neon 0009. Accepted new [unified batch contract](18_UNIFIED_BATCH_WORKFLOW.md). This handbook supersedes the old doc/ and technical docs/ trees. It is the authoritative *target design and execution plan*, not proof of deployment. Public legal pages remain at their existing URLs and describe the prototype.
+**Architecture baseline:** revised 2026-12-08; current application verification 2026-12-15 at `cb65f03`, Neon `0039_gemini_free_trial`. The [root README](../../README.md) summarizes the advanced workflow and [current state](02_CURRENT_STATE.md) records the latest evidence. This handbook retains the authoritative target design and historical implementation notes, not proof of deployment. Public legal pages remain at their existing URLs.
 
 **Start here:** [Product and scope](01_PRODUCT.md) → [Current state](02_CURRENT_STATE.md) → [Architecture](03_ARCHITECTURE.md) → [Implementation roadmap](16_IMPLEMENTATION_PLAN.md). New agents must then read the relevant subsystem and [engineering workflow](17_WORKFLOW_AND_DECISIONS.md), inspect current code and tests, and verify runtime status independently.
 
@@ -31,7 +31,7 @@
 
 ### Reading order for implementation
 
-Current gate G3: keep verified database-first infrastructure and sequential batch barriers. G2 external deployment/Meta/storage gates remain open; G3 model execution and unified launch remain partial. In G3 one click launches A1/A2 as soon as each persisted page arrives; next historical page waits for terminal batch outcomes. Fresh events run in a bounded separate lane; A3 aggregates, A4 prepares reports with Policy RAG, A5 reviews via typed MCP tools. No repeated historical fetch on page visits; no million-comment browser payload; no unchecked complaint sending.
+Current scope: G1–G6 core code present, with live activation, quality, scale and release gates open. The sequential batch barrier is implemented; advanced modality workers and fresh lane remain distinct from the local serial hackathon route. Review the latest current-state and implementation plan entries before interpreting older subsystem notes. No unchecked complaint sending or public Meta rollout.
 
 Public information: [privacy](../privacy-policy.md), [terms](../terms-of-service.md), [data deletion](../data-deletion.md). Do not treat this engineering plan as legal terms.
 

@@ -1,6 +1,18 @@
 # 16 — A–Z implementation plan and living status board
 
-**Current gate:** G2. G1 code complete and live ingestion/versioning verified in limited prototype; operational/permission checks remain. Owner accepted [one-click sequential batch design](18_UNIFIED_BATCH_WORKFLOW.md) on 2026-12-08. Baseline before SS-042: main `820763c77d722c95d980c4bc2c2ed7f1f1ed6b2f`; verified live Neon 0013 (39 tables). Preserve task IDs (not GitHub issue numbers); SS-050/051 are new explicit tasks. Status = actual implementation, not architecture promises. Update on each PR. DRI role definitions in [workflow](17_WORKFLOW_AND_DECISIONS.md).
+**Current gate:** G1–G6 core code implemented within tracked scope; activation and release acceptance remain open. See the latest verification summary below. Preserve individual task IDs, status distinctions and exit criteria.
+
+## Latest implementation and verification — 2026-12-15
+
+Application baseline [`cb65f03`](https://github.com/Rafi12234/SafeSphere-AI/commit/cb65f035c0e2b4a87f52193b4b5cbead51a5ac30), merged PR #88. Main [CI 49606472655](https://github.com/Rafi12234/SafeSphere-AI/actions/runs/49606472655) passed backend/disposable PostgreSQL integration, restore drill, frontend tests/build. Final PR head `b110e7c` [private storage integration](https://github.com/Rafi12234/SafeSphere-AI/actions/runs/49604101617) passed; [scale retry](https://github.com/Rafi12234/SafeSphere-AI/actions/runs/49604101564) missed 500K enqueue p95 (639.146 ms / 500 ms). Owner waived scale acceptance for hackathon merge only; all tests and thresholds retained. No full scale signoff.
+
+Read-only Neon recheck: `0039_gemini_free_trial`, 103 tables, zero unvalidated constraints, eight real comments. Earlier authorized migration from 0016 verified 38 comments, 10 posts and 3 media records unchanged and all preflight scope checks clear. No DB writes in this documentation review.
+
+Core G1–G6 code is present within the tracked scope, with live activation, quality, external and production acceptance still outstanding. G2 includes the durable barrier, private storage adapters and real dispatch; G3 includes A1/A2/fusion, real launch and A3; G4 includes policy register/retrieval/citations and A4; G5 includes typed logical MCP, A5, Telegram, revisions and manual export; G6 includes ledger, ops, security and release checks. WhatsApp deferred; public Meta access, verified official delivery, payment/tax readiness and full 10M scale remain open.
+
+PR #88 adds the local paid Gemini route, the separate constrained unpaid trial on owner-reviewed eligible stored versions (not unrestricted raw personal/sensitive content), a sequential scheduler, automatic incident-group PDF drafts and explicit exact-package personal Gmail trial sending. Free trial excludes unreviewed future versions, uses the first key with local caps, and keeps author metadata local; sampled video is partial. Drafts are per incident, not a consolidated whole-post PDF. No live Gemini, Cloudinary/PDF/email end-to-end verification asserted.
+
+Hosted limitation: the existing Render API-only service and Vercel frontend do not yet run the local-only hackathon profile online; hosted startup/worker dependencies and compatible mail transport need a separate implementation/activation. No credentials or environment changes from this docs PR. The [root README](../../README.md) presents the advanced architecture and current status. Historical entries below retain their original dates and are not current readiness claims.
 
 ## Completed baseline (G0)
 
