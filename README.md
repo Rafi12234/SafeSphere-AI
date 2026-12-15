@@ -19,3 +19,6 @@ Existing DB: never reimport baseline, no autogenerate/create_all. Reviewed direc
 [Privacy Policy](docs/privacy-policy.md) · [Terms](docs/terms-of-service.md) · [Data deletion](docs/data-deletion.md) · [Legal & support](docs/index.md). These pages describe current prototype; keep URLs for Meta. GitHub Pages deployment main /docs requires owner configuration; verify published HTTPS URLs. Engineering docs are excluded from generated legal site (not private within repository). Public Meta permission approval is deferred, not bypassed.
 
 Repository: https://github.com/Rafi12234/SafeSphere-AI
+
+## Private hackathon quick start
+Use the short backend/.env.example and [local quick start](docs/engineering/HACKATHON_QUICKSTART.md). Advanced deployments retain backend/.env.advanced.example. Hackathon uses actual Gemini on fixed synthetic samples, not raw Facebook analysis.

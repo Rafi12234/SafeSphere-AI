@@ -122,3 +122,6 @@ def latency(request:Request):
     if not s.ops_enabled or len(s.ops_metrics_token)<32 or not compare_digest(token.encode(),s.ops_metrics_token.encode()):
         raise HTTPException(404,"Metrics unavailable")
     return ops.api_snapshot()
+
+from .hackathon_api import router as hackathon_router
+app.include_router(hackathon_router)

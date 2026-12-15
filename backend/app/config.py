@@ -9,6 +9,7 @@ _ENV_FILE = Path(__file__).resolve().parent.parent / ".env"
 
 
 class Settings(BaseSettings):
+    safesphere_profile: Literal["advanced","hackathon"] = "advanced"
     database_url: str
     jwt_secret: str
     app_origin: str = "http://localhost:3000"
@@ -113,10 +114,26 @@ class Settings(BaseSettings):
     model_config = SettingsConfigDict(env_file=(".env", _ENV_FILE), extra="ignore", populate_by_name=True)
 
 
-@lru_cache
+def apply_profile(settings: Settings) -> Settings:
+    if settings.safesphere_profile!="hackathon":
+        return settings
+    if settings.app_origin!="http://localhost:3000" or settings.cookie_secure or settings.facebook_redirect_uri!="http://localhost:3000/api/facebook/callback":
+        raise RuntimeError("Hackathon profile is local only; use the advanced profile for deployment")
+    # Reset stale advanced flags; never fabricate approvals.
+    keep={"safesphere_profile","database_url","jwt_secret","facebook_app_id","facebook_app_secret",
+          "facebook_config_id","facebook_token_encryption_key","facebook_graph_version",
+          "cloudinary_cloud_name","cloudinary_api_key","cloudinary_api_secret","gemini_api_key"}
+    defaults={name:field.get_default(call_default_factory=True) for name,field in Settings.model_fields.items() if name not in keep}
+    return settings.model_copy(update={**defaults,
+        "comment_ingestion_enabled":True,"meta_gateway_enabled":True,"outbox_dispatch_enabled":True,
+        "media_storage_enabled":True,"media_storage_provider":"cloudinary","security_hardening_enabled":True,
+        "gemini_demo_enabled":bool(settings.gemini_api_key.strip()),
+        "gemini_model":"gemini-3.5-flash-lite","gemini_expected_model_version":"",
+        "gemini_demo_rpm":1,"gemini_demo_rpd":6,"gemini_demo_tpm":34816})
 
+@lru_cache
 def get_settings() -> Settings:
-    settings = Settings()
+    settings = apply_profile(Settings())
     if len(settings.jwt_secret) < 32:
         raise RuntimeError("JWT_SECRET must be at least 32 characters")
     if not (1 <= settings.session_hours <= 24):

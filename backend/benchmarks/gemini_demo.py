@@ -40,26 +40,35 @@ def fixture(stage,model):
         cards=[{"label":"synthetic evidence","coverage":"partial","requires_review":True}]
         return a5.body_for("What requires human review?",cards,a),lambda v:a5.validate(v,len(cards)),34816
     raise ValueError("Unknown demo stage")
+def execute(stage,s,*,confirmed=False,client_factory=None,journal_path=None):
+    if getattr(s,"safesphere_profile","advanced")=="hackathon":
+        if not confirmed:raise g.Blocked("Confirm one unbilled project first")
+        s=s.model_copy(update={"gemini_free_project_confirmed":True})
+    if not g.configured(s):raise g.Blocked("Configure and confirm a single unpaid Gemini project first")
+    body,validate,bound=fixture(stage,s.gemini_model)
+    restore=lambda value:value
+    if stage in ("text","image","gif","video"):body,restore=project(body)
+    guard=g.Guard(journal_path or Path(__file__).resolve().parents[1]/"eval_runs"/"gemini-demo-quota.sqlite3",s)
+    versions=[]
+    ident,usage,value=g.dispatch(s,guard,body,bound,client_factory=client_factory,version_observer=versions.append)
+    result=validate(restore(value)) if value is not None else None
+    return {"stage":stage,"synthetic_only":True,"response_id":ident,"model_version":versions[0],
+        "usage":usage,"result":result,"outcome":"validated" if result is not None else "no_result_review_required",
+        "real_pipeline_enabled":False,"cost_status":"unpaid_project_operator_confirmed_not_invoice_verified"}
+
 def main():
     from app.config import get_settings
-    p=argparse.ArgumentParser(description=__doc__);p.add_argument("--stage",choices=STAGES,required=True);p.add_argument("--execute",action="store_true")
+    p=argparse.ArgumentParser(description=__doc__);p.add_argument("--stage",choices=STAGES,required=True)
+    p.add_argument("--execute",action="store_true");p.add_argument("--confirm-free-project",action="store_true")
     args=p.parse_args();s=get_settings()
     if not args.execute:
-        print(json.dumps({"stage":args.stage,"synthetic_only":True,"network_used":False,"configured":g.configured(s),"real_pipeline_enabled":False}))
+        print(json.dumps({"stage":args.stage,"synthetic_only":True,"network_used":False,
+            "configured":bool(s.gemini_demo_enabled and s.gemini_api_key) if s.safesphere_profile=="hackathon" else g.configured(s),
+            "real_pipeline_enabled":False}))
         return
-    if not g.configured(s):raise SystemExit("Configure and confirm a single unpaid Gemini project first")
-    body,validate,bound=fixture(args.stage,s.gemini_model)
-    # A single stable path shared by all stages/keys in this local checkout.
-    restore=lambda value:value
-    if args.stage in ('text','image','gif','video'):body,restore=project(body)
-    guard=g.Guard(Path(__file__).resolve().parents[1]/"eval_runs"/"gemini-demo-quota.sqlite3",s)
-    try:
-        ident,usage,value=g.dispatch(s,guard,body,bound)
-        result=validate(restore(value)) if value is not None else None
+    try:result=execute(args.stage,s,confirmed=args.confirm_free_project)
     except g.Blocked as exc:raise SystemExit(str(exc)) from None
-    except (ValueError,TypeError):raise SystemExit("Synthetic response failed validation; no automatic retry") from None
-    print(json.dumps({"stage":args.stage,"synthetic_only":True,"response_id":ident,"usage":usage,"result":result,
-      "outcome":"validated" if result is not None else "no_result_review_required","real_pipeline_enabled":False,
-      "cost_status":"unpaid_project_operator_confirmed_not_invoice_verified"},ensure_ascii=False))
-    if result is None:raise SystemExit(2)
+    except (ValueError,TypeError,OSError):raise SystemExit("Synthetic response or fixture failed validation; no automatic retry") from None
+    print(json.dumps(result,ensure_ascii=False))
+    if result["result"] is None:raise SystemExit(2)
 if __name__=="__main__":main()

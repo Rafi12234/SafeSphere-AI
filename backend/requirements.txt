@@ -17,3 +17,6 @@ Pillow==13.0.0
 
 # SS-026 static Bengali-capable PDF renderer; Pango and Noto Sans Bengali required.
 weasyprint==70.0
+
+# Windows IANA timezone support for Gemini quota journal.
+tzdata>=2025.1

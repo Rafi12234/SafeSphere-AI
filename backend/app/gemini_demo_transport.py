@@ -29,7 +29,8 @@ def keys(s):
 
 def configured(s):
     return bool(s.gemini_demo_enabled and s.gemini_free_project_confirmed and keys(s)
-        and MODEL.fullmatch(s.gemini_model) and MODEL.fullmatch(s.gemini_expected_model_version)
+        and MODEL.fullmatch(s.gemini_model) and (MODEL.fullmatch(s.gemini_expected_model_version)
+            or (getattr(s,"safesphere_profile","advanced")=="hackathon" and not s.gemini_expected_model_version))
         and s.gemini_demo_rpm>0 and s.gemini_demo_rpd>0 and s.gemini_demo_tpm>0)
 
 def unique(pairs):
@@ -66,7 +67,9 @@ def request(body):
 def decode(raw,expected):
     # No synthetic OpenAI receipt. Preserve Gemini's own response identity and
     # token counters, including thinking tokens separately.
-    if not isinstance(raw,dict) or raw.get("modelVersion")!=expected:raise Ambiguous("Gemini model identity mismatch")
+    version=raw.get("modelVersion") if isinstance(raw,dict) else None
+    if not isinstance(version,str) or not MODEL.fullmatch(version) or (expected and version!=expected):
+        raise Ambiguous("Gemini model identity mismatch")
     ident=raw.get("responseId")
     if not isinstance(ident,str) or not 1<=len(ident)<=256:raise Ambiguous("Missing Gemini response identity")
     u=raw.get("usageMetadata")
@@ -139,7 +142,7 @@ def explicitly_invalid_key(raw):
     return isinstance(err,dict) and any(isinstance(d,dict) and d.get("@type")=="type.googleapis.com/google.rpc.ErrorInfo"
         and d.get("reason")=="API_KEY_INVALID" and d.get("domain")=="googleapis.com" for d in err.get("details",[]))
 
-def dispatch(s,guard,body,token_bound,*,client_factory=None):
+def dispatch(s,guard,body,token_bound,*,client_factory=None,version_observer=None):
     if not configured(s):raise Blocked("Gemini synthetic demo not configured")
     if body["model"]!=s.gemini_model or type(token_bound) is not int or token_bound<=0:raise Blocked("Invalid approved demo bound")
     payload=request(body)
@@ -171,6 +174,7 @@ def dispatch(s,guard,body,token_bound,*,client_factory=None):
             receipt=decode(raw,s.gemini_expected_model_version)
             if sum(receipt[1].values())>token_bound:raise Ambiguous("Provider usage exceeded reviewed bound")
             guard.finish(attempt,"completed")
+            if version_observer is not None:version_observer(raw["modelVersion"])
             return receipt
         except (Quota,Blocked) as exc:
             if isinstance(exc,Ambiguous):guard.finish(attempt,"ambiguous")
