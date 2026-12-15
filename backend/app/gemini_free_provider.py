@@ -125,6 +125,9 @@ def stored_page(engine,workspace,job_id):
             members.append((row["comment_id"],row["content_version"],snap))
         now=datetime.now(timezone.utc)
         job.status="running";job.pages_fetched+=1;job.comments_fetched+=len(members)
+        # Stored versions are observations, not new Facebook captures or edits.
+        if job.comments_unchanged is not None:job.comments_unchanged+=len(members)
+        job.retry_count=0;job.last_error=None
         job.next_cursor=str(members[-1][0]) if len(rows)>100 else None
         open_batch(db,job,members,now);job.updated_at=now
         sync_state(db,job,now);db.commit()
