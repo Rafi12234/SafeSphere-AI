@@ -76,6 +76,8 @@ class Settings(BaseSettings):
     ai_local_inference_enabled: bool = False
     ai_local_inference_isolated: bool = False
     # Unpaid Gemini is isolated to authored synthetic diagnostics.
+    demo_email_address: str = ""
+    demo_email_app_password: str = Field(default="",repr=False,exclude=True)
     gemini_demo_enabled: bool = False
     gemini_free_project_confirmed: bool = False
     gemini_api_key: str = Field(default="",repr=False,exclude=True,validation_alias=AliasChoices("GEMINI_API_KEY","GEMINI_API_KEYS"))
@@ -122,7 +124,8 @@ def apply_profile(settings: Settings) -> Settings:
     # Reset stale advanced flags; never fabricate approvals.
     keep={"safesphere_profile","database_url","jwt_secret","facebook_app_id","facebook_app_secret",
           "facebook_config_id","facebook_token_encryption_key","facebook_graph_version",
-          "cloudinary_cloud_name","cloudinary_api_key","cloudinary_api_secret","gemini_api_key"}
+          "cloudinary_cloud_name","cloudinary_api_key","cloudinary_api_secret","gemini_api_key",
+          "demo_email_address","demo_email_app_password"}
     defaults={name:field.get_default(call_default_factory=True) for name,field in Settings.model_fields.items() if name not in keep}
     return settings.model_copy(update={**defaults,
         "comment_ingestion_enabled":True,"meta_gateway_enabled":True,"outbox_dispatch_enabled":True,

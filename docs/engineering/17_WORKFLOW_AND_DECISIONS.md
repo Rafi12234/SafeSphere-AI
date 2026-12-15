@@ -244,3 +244,5 @@ Storage decision: preserve S3 default, optional authenticated Cloudinary REST ba
 Scale CI configuration decision: isolated PostgreSQL max_wal_size=4GB to reduce fixture-induced checkpoint contention, verify actual setting and retain fsync, synchronous_commit and full_page_writes; no relaxation of performance gates. Report environment with measurements; production performance not inferred.
 
 Owner requested minimal local setup. Default template is local credentials profile; advanced configuration separate. Real retrieval and synthetic live Gemini demonstration distinct. No automatic approvals or DB migration. CI pending.
+
+Hackathon decision: separate real capture from fictional end-to-end trial; use portable generated media and PDF, exact approval then self-addressed SMTP. No real case or official delivery. CI pending.
