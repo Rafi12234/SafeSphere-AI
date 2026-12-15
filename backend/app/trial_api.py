@@ -17,6 +17,7 @@ class Start(BaseModel):
     model_config=ConfigDict(extra="forbid")
     confirm_unbilled_project:StrictBool
     confirm_synthetic_storage:StrictBool
+    capture_job_id:UUID|None=None
 class Review(BaseModel):
     model_config=ConfigDict(extra="forbid")
     action:Literal["approve","correct","reject"]
@@ -41,7 +42,7 @@ def find(db,w,actor,ident,lock=False):
     return dict(row)
 def public(row):
     return {k:row[k] for k in ("id","state","step","revision","review_note","approved_sha","approved_recipient","sent_at","error","available_at","created_at")} | {
-        "synthetic_only":True,"items":[{k:x[k] for k in ("id","stage","text","synthetic","outcome","result","usage","model_version","sha","size") if k in x} for x in row["items"]],
+        "synthetic_only":True,"capture_summary":row["capture_summary"],"items":[{k:x[k] for k in ("id","stage","text","synthetic","outcome","result","usage","model_version","sha","size") if k in x} for x in row["items"]],
         "report":{k:row["reports"][-1][k] for k in ("revision","sha","size")} if row["reports"] and row["state"] in ("review","approved","rejected","sending","sent","send_uncertain") else None}
 @router.get("")
 def latest(request:Request,db:Session=Depends(get_db)):
@@ -61,7 +62,15 @@ def start(payload:Start,request:Request,db:Session=Depends(get_db)):
     if row:
         if row["actor_id"]!=a:raise HTTPException(409,"Another workspace operator owns an active trial")
         return public(row)
-    row=db.execute(text("INSERT INTO hackathon_trials(workspace_id,actor_id) VALUES(:w,:a) RETURNING *"),{"w":w,"a":a}).mappings().one()
+    if payload.capture_job_id is not None:
+        allowed=db.execute(text("""SELECT EXISTS(SELECT 1 FROM comment_ingestion_jobs j JOIN social_connections c
+            ON c.id=j.connection_id AND c.workspace_id=j.workspace_id WHERE j.id=:id AND j.workspace_id=:w
+            AND j.execution_kind='preparation' AND j.sync_mode='history' AND NOT c.is_demo AND c.status='connected'
+            AND c.encrypted_token IS NOT NULL AND c.retention_days IS NOT NULL AND c.capabilities->>'selected'='true')"""),
+            {"id":payload.capture_job_id,"w":w}).scalar_one()
+        if not allowed:raise HTTPException(409,"Select an authorized Page, approve retention and start history capture first")
+    row=db.execute(text("INSERT INTO hackathon_trials(workspace_id,actor_id,capture_job_id,step) VALUES(:w,:a,:capture,:step) RETURNING *"),
+        {"w":w,"a":a,"capture":payload.capture_job_id,"step":-2 if payload.capture_job_id else -1}).mappings().one()
     db.commit();return public(row)
 @router.get("/{ident}/pdf")
 def pdf(ident:UUID,request:Request,db:Session=Depends(get_db)):

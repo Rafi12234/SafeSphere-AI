@@ -31,6 +31,11 @@ def render(row):
     add("HACKATHON DEMONSTRATION ONLY — NOT A REAL COMPLAINT","Heading2")
     add("Four generated fictional samples. No real Facebook identities or comments were submitted to Gemini. Machine findings are not legal conclusions.")
     add("Trial "+str(row["id"])+" | Revision "+str(row["revision"]))
+    capture=row.get("capture_summary") or {}
+    if capture:
+        add("Separate real Page capture (counts only; not analyzed by Gemini)","Heading2")
+        add(f"Saved comments: {capture.get('saved',0)} | Pages: {capture.get('pages',0)} | Retrieval coverage: {capture.get('coverage') or 'unknown'}")
+        add("Media capture states: "+str(capture.get("media",{})))
     validated=sum(x.get("outcome")=="validated" for x in row["items"])
     add(f"Analysis coverage: {validated}/4 validated responses. Video uses sampled frames; no speech analysis. Human review is required.")
     for i,item in enumerate(row["items"],1):

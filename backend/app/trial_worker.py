@@ -46,16 +46,35 @@ def claim(engine):
         db.execute(text("UPDATE hackathon_trials SET state='working',claimed_at=now(),updated_at=now(),error=NULL WHERE id=:id"),row)
         db.commit();return row
 
-def write(engine,row,*,state="working",step=None,items=None,history=None,error=None,delay=0):
+def write(engine,row,*,state="working",step=None,items=None,history=None,capture=None,error=None,delay=0):
     with Session(engine) as db:
         changed=db.execute(text("""UPDATE hackathon_trials SET state=:state,step=:step,items=CAST(:items AS jsonb),
-            reports=CAST(:reports AS jsonb),error=:error,available_at=now()+make_interval(secs=>:delay),updated_at=now()
+            reports=CAST(:reports AS jsonb),capture_summary=CAST(:capture AS jsonb),error=:error,available_at=now()+make_interval(secs=>:delay),updated_at=now()
             WHERE id=:id AND workspace_id=:w AND state='working' AND step=:old AND revision=:rev"""),
             {"state":state,"step":row["step"] if step is None else step,"items":j(row["items"] if items is None else items),
-            "reports":j(row["reports"] if history is None else history),"error":error,"delay":float(delay),
+            "reports":j(row["reports"] if history is None else history),"capture":j(row["capture_summary"] if capture is None else capture),"error":error,"delay":float(delay),
             "id":row["id"],"w":row["workspace_id"],"old":row["step"],"rev":row["revision"]}).rowcount
         db.commit()
         if changed!=1:raise ValueError("Trial fence changed")
+
+def capture_snapshot(engine,row):
+    # Counts only. No source text, Page/account identifiers, URLs, author data,
+    # or actual media are passed into the unpaid synthetic analysis.
+    with Session(engine) as db:
+        job=db.execute(text("""SELECT j.id,j.workspace_id,j.connection_id,j.post_id,j.status,j.coverage,j.pages_fetched,j.comments_fetched
+            FROM comment_ingestion_jobs j JOIN social_connections c ON c.id=j.connection_id AND c.workspace_id=j.workspace_id
+            WHERE j.id=:id AND j.workspace_id=:w AND j.execution_kind='preparation' AND j.sync_mode='history'
+            AND NOT c.is_demo AND c.status='connected' AND c.encrypted_token IS NOT NULL AND c.retention_days IS NOT NULL
+            AND c.capabilities->>'selected'='true'"""),{"id":row["capture_job_id"],"w":row["workspace_id"]}).mappings().one_or_none()
+        if not job:return None
+        saved=db.execute(text("""SELECT count(*) FROM social_comments WHERE workspace_id=:workspace_id
+            AND connection_id=:connection_id AND post_id=:post_id AND NOT is_demo AND source_status='available'"""),job).scalar_one()
+        media=db.execute(text("""SELECT m.capture_status,count(*) FROM comment_media m JOIN social_comments c ON c.id=m.comment_id
+            AND c.workspace_id=m.workspace_id AND c.connection_id=m.connection_id AND c.post_id=m.post_id
+            AND c.current_version=m.content_version WHERE m.workspace_id=:workspace_id AND m.connection_id=:connection_id
+            AND m.post_id=:post_id AND NOT m.is_demo AND NOT c.is_demo AND c.source_status='available' GROUP BY m.capture_status"""),job).all()
+        return {"status":job["status"],"coverage":job["coverage"],"pages":job["pages_fetched"],
+            "observations":job["comments_fetched"],"saved":saved,"media":{k:v for k,v in media}}
 
 def process_one(engine,settings,*,store_factory=PrivateStorage,analyzer=samples.analyze):
     if settings.safesphere_profile!="hackathon":return False
@@ -63,7 +82,19 @@ def process_one(engine,settings,*,store_factory=PrivateStorage,analyzer=samples.
     if row is None:return False
     try:
         step=row["step"]
-        if step==-1:
+        if step==-2:
+            snapshot=capture_snapshot(engine,row)
+            if snapshot is None:
+                write(engine,row,state="blocked",error="Authorized Page or retention unavailable")
+            elif snapshot["status"] in ("pending","running","retry","retrying"):
+                write(engine,row,state="queued",capture=snapshot,delay=3)
+            elif snapshot["status"]!="completed":
+                write(engine,row,state="blocked",capture=snapshot,error="Real Page capture did not complete; inspect Posts")
+            elif any(snapshot["media"].get(k,0) for k in ("pending","running","retry")):
+                write(engine,row,state="queued",capture=snapshot,delay=3)
+            else:
+                write(engine,row,state="queued",step=-1,capture=snapshot)
+        elif step==-1:
             items,originals=samples.new_items()
             for item in items:
                 if "sha" in item:item["key"]=asset_key(settings,row,item)
