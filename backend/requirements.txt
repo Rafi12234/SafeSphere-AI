@@ -20,3 +20,7 @@ weasyprint==70.0
 
 # Windows IANA timezone support for Gemini quota journal.
 tzdata>=2025.1
+
+# Portable generated trial fixtures and report PDF; not production decoding.
+imageio-ffmpeg>=0.6,<1
+reportlab>=4.2,<5

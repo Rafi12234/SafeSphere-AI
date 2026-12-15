@@ -14,7 +14,7 @@ MIMES={"image/jpeg":("image","jpg",10_000_000),"image/png":("image","png",10_000
     "video/mp4":("video","mp4",100_000_000),"video/webm":("video","webm",100_000_000),
     "application/pdf":("raw","pdf",10_000_000)}
 UUID_PATTERN=r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}"
-LOGICAL=re.compile(r"workspaces/"+UUID_PATTERN+r"/connections/"+UUID_PATTERN+
+LOGICAL=re.compile(r"workspaces/"+UUID_PATTERN+r"/(?:connections|trials)/"+UUID_PATTERN+
     r"/(?:media/(?P<media>[0-9a-f]{64})/"+UUID_PATTERN+r"|reports/"+UUID_PATTERN+r"/(?P<report>[0-9a-f]{64})\.pdf)")
 MAX_JSON=262144
 READ_SECONDS=120

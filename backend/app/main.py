@@ -125,3 +125,6 @@ def latency(request:Request):
 
 from .hackathon_api import router as hackathon_router
 app.include_router(hackathon_router)
+
+from .trial_api import router as trial_router
+app.include_router(trial_router)

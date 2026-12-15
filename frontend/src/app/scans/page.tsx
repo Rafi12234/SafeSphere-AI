@@ -17,7 +17,7 @@ import {
   TableCell,
 } from "@/components/ui/table";
 import { useScans } from "@/lib/api/queries";
-import { GeminiHackathonDemo } from "@/components/dashboard/GeminiHackathonDemo";
+import { TrialWorkflow } from "@/components/dashboard/TrialWorkflow";
 
 export default function ScansHistoryPage() {
   const router = useRouter();
@@ -41,7 +41,7 @@ export default function ScansHistoryPage() {
           </Link>
         </div>
 
-        <GeminiHackathonDemo />
+        <TrialWorkflow />
 
         <Card className="border bg-card shadow-xs overflow-hidden">
           <Table>

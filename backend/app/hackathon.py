@@ -30,7 +30,7 @@ def main():
     if args.check:return
     root=Path(__file__).resolve().parents[1];children=[]
     commands=[["uvicorn","app.main:app","--host","127.0.0.1","--port","8000","--no-access-log"],
-        ["app.ingestion_worker"],["app.media_worker"],["app.outbox_dispatcher"]]
+        ["app.ingestion_worker"],["app.media_worker"],["app.outbox_dispatcher"],["app.trial_worker"]]
     try:
         for cmd in commands:children.append(subprocess.Popen([sys.executable,"-m",*cmd],cwd=root))
         while all(c.poll() is None for c in children):time.sleep(0.5)
